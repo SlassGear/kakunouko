@@ -46,8 +46,9 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
   const download = open.reduce((sum, s) => sum + s.download_bytes, 0);
   const running = now.task?.feature === feature.id;
   const problem = now.failure?.feature === feature.id ? now.failure.problem : null;
-  // Only a damaged file that the user put there needs a second yes.
-  const theirs = problem?.key === 'file.wrong' && problem.values?.component && problem.values.installed === false;
+  // Installing never replaces a damaged file. Repairing replaces ours; one that the user put there needs a second yes.
+  const wrong = problem?.key === 'file.wrong' && problem.values?.component;
+  const theirs = wrong && problem.values?.installed === false;
   return <div className="space-y-2">
     <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
@@ -58,12 +59,13 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
           {feature.note && <> · {pick(feature.note, locale)}</>}
         </p>
       </div>
-      {!running && (open.length > 0
+      {!running && (open.length > 0 && state !== 'damaged'
         ? <Button kind="primary" disabled={!!now.task} onClick={() => env.install(feature.id)}>{t(state === 'partial' ? 'resume' : download > 0 ? 'install' : 'verify')}</Button>
-        : state === 'ready' && <Button disabled={!!now.task} onClick={() => env.repair(feature.id)}>{t('repair')}</Button>)}
+        : (state === 'ready' || state === 'damaged') && <Button kind={state === 'damaged' ? 'primary' : undefined} disabled={!!now.task} onClick={() => env.repair(feature.id)}>{t('repair')}</Button>)}
     </div>
     <Outcome {...x} of={['install', 'repair']} feature={feature.id}>
       {!!theirs && <Button kind="danger" onClick={() => env.repair(feature.id, true)}>{t('replace')}</Button>}
+      {!!wrong && !theirs && state !== 'damaged' && <Button onClick={() => env.repair(feature.id)}>{t('repair')}</Button>}
     </Outcome>
     <details className="text-xs">
       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{t('details', { count: list.length })}</summary>

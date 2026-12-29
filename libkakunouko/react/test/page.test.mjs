@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -124,6 +124,26 @@ test('install, cancel, continue, move and clean', async t => {
   bytes[5] ^= 1;
   writeFileSync(model, bytes);
   await button('检查并修复').click();
+  await button('取消').waitFor({ state: 'detached' });
+  await button('检查并修复').waitFor();
+  assert.deepEqual(readFileSync(model), files['m.bin']);
+
+  // The size shows this one without a check; a file changed later is found while installing.
+  writeFileSync(model, bytes.subarray(0, 1000));
+  await page.reload();
+  await page.getByText('已损坏').first().waitFor();
+  assert.equal(await button('安装').count(), 0);
+  await button('检查并修复').click();
+  await page.getByText('已损坏').first().waitFor({ state: 'detached' });
+  await button('取消').waitFor({ state: 'detached' });
+  assert.deepEqual(readFileSync(model), files['m.bin']);
+  writeFileSync(model, bytes);
+  utimesSync(model, new Date(), new Date(Date.now() + 3_600_000));
+  await page.reload();
+  await button('校验').click();
+  await page.getByText('的内容不对').waitFor();
+  await button('检查并修复').click();
+  await page.getByText('的内容不对').waitFor({ state: 'detached' });
   await button('取消').waitFor({ state: 'detached' });
   await button('检查并修复').waitFor();
   assert.deepEqual(readFileSync(model), files['m.bin']);
