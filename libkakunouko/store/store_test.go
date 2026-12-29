@@ -317,7 +317,7 @@ func TestModelsOfTheUser(t *testing.T) {
 		t.Errorf("path = %s, %v", got, err)
 	}
 	check(t, os.Rename(other, other+"2"))
-	if got := states(t, s); got[1] != Offline {
+	if got := states(t, s); got[1] != Missing {
 		t.Errorf("state = %v", got[1])
 	}
 }
@@ -340,7 +340,7 @@ func TestAdopt(t *testing.T) {
 	if ok, err := s.Adopt(ctx, "pack", old); !ok || err != nil {
 		t.Fatalf("got %v, %v", ok, err)
 	}
-	w.install(s, InstallOptions{Repair: true})
+	w.install(s, InstallOptions{})
 	if got, _ := s.Path("pack"); got != old {
 		t.Errorf("path = %s", got)
 	}

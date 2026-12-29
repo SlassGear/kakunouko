@@ -79,14 +79,7 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 	v.tidy(c)
 	st := v.status(c)
 	if st.State == Offline {
-		for _, p := range v.places[kindOf(c)] {
-			if !p.online() {
-				return offline(p.Path)
-			}
-		}
-		if chosen, ok := v.chosen(c.Files[0].SHA256); ok {
-			return offline(chosen)
-		}
+		return offline(v.away(c))
 	}
 	if c.Kind == lock.Model {
 		return i.model(ctx, c, st, v)
@@ -161,11 +154,16 @@ func (i *install) model(ctx context.Context, c lock.Component, st Status, v *vie
 }
 
 func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view) error {
+	adopted := ""
 	if st.State == Ready {
-		if !i.Repair || st.Path == v.adopted[c.Folder()] {
+		if !i.Repair {
 			return nil
 		}
-		ok, err := i.intact(ctx, c, st.Path)
+		list := filepath.Join(st.Path, filesName)
+		if st.Path == v.adopted[c.Folder()] {
+			adopted, list = st.Path, i.contentList(c)
+		}
+		ok, err := i.intact(ctx, c, st.Path, list)
 		if err != nil || ok {
 			return err
 		}
@@ -207,7 +205,7 @@ func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view
 			return err
 		}
 	}
-	if err := i.unpack(ctx, c, parts, folder); err != nil {
+	if err := i.unpack(ctx, c, parts, folder, adopted); err != nil {
 		return err
 	}
 	// Only our own cache.
@@ -221,7 +219,14 @@ func unpackedSize(c lock.Component) int64 {
 	return 2 * c.Size()
 }
 
-func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder string) error {
+// contentList is where the files of a pack are listed after an older install was compared
+// with it. That folder is not ours to write into.
+func (s *Store) contentList(c lock.Component) string {
+	return s.file(filepath.Join("adopted", c.Folder()+".json"))
+}
+
+// unpack puts a pack in its place, unless adopted turns out to hold all of it.
+func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder, adopted string) error {
 	working := stagingOf(folder, c)
 	// We hold the lock, so anything here is left from a run that ended early.
 	if err := remove(ctx, working); err != nil {
@@ -255,7 +260,16 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 			return fault.New("pack.incomplete", map[string]any{"component": c.ID}, "%s lacks files it should have", c.ID)
 		}
 	}
-	if err := osfs.WriteJSON(ctx, filepath.Join(top, filesName), map[string]any{"schema_version": 1, "files": files}); err != nil {
+	list := map[string]any{"schema_version": 1, "files": files}
+	if adopted != "" {
+		m.Stage("verify", "")
+		if ok, err := covers(ctx, adopted, top, true); err != nil {
+			return err
+		} else if err := osfs.WriteJSON(ctx, i.contentList(c), list); err != nil || ok {
+			return err
+		}
+	}
+	if err := osfs.WriteJSON(ctx, filepath.Join(top, filesName), list); err != nil {
 		return err
 	}
 	receipt := map[string]any{"schema_version": 1, "id": c.ID, "version": c.Version, "digest": c.Digest()}
@@ -282,8 +296,8 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 }
 
 // intact hashes every file of a pack. Files a program added are left out.
-func (i *install) intact(ctx context.Context, c lock.Component, folder string) (bool, error) {
-	files, err := packFiles(folder)
+func (i *install) intact(ctx context.Context, c lock.Component, folder, list string) (bool, error) {
+	files, err := listed(list)
 	if err != nil {
 		return false, nil // No usable list: install it again.
 	}

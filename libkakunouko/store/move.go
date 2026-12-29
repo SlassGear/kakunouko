@@ -299,7 +299,7 @@ func (s *Store) contents(v *settings, kind, folder, to string, own bool) (out co
 		}
 		if d.IsDir() {
 			out.folders = append(out.folders, info)
-			if atRoot && slices.Contains([]string{"locks", "apps", "releases"}, name) || unfinishedWork(d.Name()) || packWork(d.Name()) ||
+			if atRoot && slices.Contains([]string{"locks", "apps", "releases", "adopted"}, name) || unfinishedWork(d.Name()) || packWork(d.Name()) ||
 				exists(filepath.Join(path, markerName)) || exists(filepath.Join(path, receiptName)) ||
 				slices.ContainsFunc(others, func(o os.FileInfo) bool { return os.SameFile(o, info) }) {
 				return filepath.SkipDir
@@ -422,8 +422,10 @@ func (s *Store) unfinished(name string) bool {
 	})
 }
 
-func packFiles(folder string) ([]unpack.File, error) {
-	data, err := os.ReadFile(filepath.Join(folder, filesName))
+func packFiles(folder string) ([]unpack.File, error) { return listed(filepath.Join(folder, filesName)) }
+
+func listed(file string) ([]unpack.File, error) {
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
@@ -987,9 +989,14 @@ func (m *move) forget(ctx context.Context) error {
 	return nil
 }
 
-// unchanged compares size and time. FAT keeps only every second one.
-func unchanged(a, b os.FileInfo) bool {
-	return b.Mode().IsRegular() && a.Size() == b.Size() && a.ModTime().Sub(b.ModTime()).Abs() <= 2*time.Second
+func unchanged(before, now os.FileInfo) bool {
+	return now.Mode().IsRegular() && before.Size() == now.Size() && before.ModTime().Equal(now.ModTime())
+}
+
+// alike compares size and time of an original and its copy. FAT keeps only every second one.
+func alike(a, b os.FileInfo) bool {
+	coarse := (a.ModTime().Nanosecond() == 0 || b.ModTime().Nanosecond() == 0) && a.ModTime().Sub(b.ModTime()).Abs() <= 2*time.Second
+	return a.Size() == b.Size() && (coarse || a.ModTime().Equal(b.ModTime()))
 }
 
 // covers reports that everything in the folder part is in the folder whole as well. With
@@ -1029,7 +1036,7 @@ func covers(ctx context.Context, whole, part string, hash bool) (bool, error) {
 		if os.SameFile(mine, info) || mine.Size() != info.Size() {
 			return differs
 		}
-		if !hash && unchanged(mine, info) {
+		if !hash && alike(mine, info) {
 			return nil
 		}
 		ok, err := sameContent(ctx, path, other)

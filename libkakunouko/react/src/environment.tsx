@@ -74,6 +74,8 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
           <span className="min-w-0 flex-1">{x.name(s.id)}{s.path && <span className="block text-muted-foreground"><Path>{s.path}</Path></span>}</span>
           {s.kind === 'model' && s.state !== 'ready' && <button type="button" disabled={!!now.task} className="cursor-pointer underline underline-offset-3 disabled:opacity-50"
             onClick={async () => { const file = await env.bridge.chooseFile(); if (file) env.chooseModel(s.id, file, feature.id); }}>{t('useFile')}</button>}
+          {s.chosen && <button type="button" disabled={!!now.task} className="cursor-pointer underline underline-offset-3 disabled:opacity-50"
+            onClick={() => env.chooseModel(s.id, '', feature.id)}>{t('forgetFile')}</button>}
           <span className="text-muted-foreground tabular-nums">{bytes(s.size)}</span>
           <span className={`w-20 text-right ${s.state === 'damaged' || s.state === 'offline' ? 'text-destructive' : 'text-muted-foreground'}`}>{t(s.state)}</span>
         </li>)}
@@ -89,6 +91,7 @@ function Place({ kind, title, ...x }: Shared & { kind: Kind; title: string }) {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [how, setHow] = useState<'new' | 'move' | 'only'>('new');
   const [own, setOwn] = useState(false);
+  const [tried, setTried] = useState('');
   const [mine, setMine] = useState(false); // The task that runs was started here.
 
   async function choose() {
@@ -107,6 +110,7 @@ function Place({ kind, title, ...x }: Shared & { kind: Kind; title: string }) {
   }
   async function apply(path: string, keep = how === 'new') {
     setMine(true);
+    setTried(path);
     setChosen(null);
     if (how === 'move' && chosen) await env.moveLocation(kind, path, own);
     else await env.setLocation(kind, path, keep);
@@ -130,7 +134,10 @@ function Place({ kind, title, ...x }: Shared & { kind: Kind; title: string }) {
       <Button disabled={!!now.task} onClick={choose}>{t('change')}</Button>
     </div>
     {problem && <ProblemLine problem={problem} locale={locale}><Button onClick={choose}>{t('chooseOther')}</Button></ProblemLine>}
-    {mine && <Outcome {...x} of={['move', 'settings']} />}
+    {mine && <Outcome {...x} of={['move', 'settings']}>
+      {kind === 'models' && now.failure?.problem.key === 'location.notWritable' && now.failure.problem.values?.folder === tried &&
+        <Button onClick={() => env.readLocation(tried)}>{t('readOnly')}</Button>}
+    </Outcome>}
     {chosen && <div className="space-y-3 rounded-lg bg-muted/60 p-3">
       <div className="space-y-1">
         <p className="text-xs text-muted-foreground">{t('chosen')}</p>

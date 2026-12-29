@@ -12,6 +12,8 @@ export interface Status {
   id: string; version: string; kind: 'model' | 'pack'; path?: string;
   state: 'ready' | 'missing' | 'partial' | 'unverified' | 'damaged' | 'offline';
   size: number; download_bytes: number; disk_bytes: number;
+  /** The user named a file for it, which may be gone. */
+  chosen?: boolean;
 }
 
 export interface Location { path: string; connected: boolean; free: number | null; default: boolean }

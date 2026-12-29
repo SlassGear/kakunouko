@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -193,6 +193,41 @@ test('install, cancel, continue, move and clean', async t => {
   await other.button('安装', other.page.getByRole('region', { name: '离线包' })).click();
   await other.button('检查并修复').waitFor();
   assert.deepEqual(readFileSync(path.join(other.home, 'models/sub/m.bin')), files['m.bin']);
+});
+
+test('a chosen file that is gone is forgotten, and a folder without permission is read', { skip: process.platform === 'win32' }, async t => {
+  const it = await open(t, 'chosen');
+  const { page, button } = it, file = path.join(it.home, 'mine', 'x.bin');
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, files['m.bin']);
+  await page.locator('summary').first().click();
+  assert.equal(await button('不再使用指定的文件').count(), 0);
+  it.dialogs.push(file);
+  await button('使用已有文件').click();
+  await button('不再使用指定的文件').waitFor();
+  rmSync(file);
+  await page.reload();
+  await page.locator('summary').first().click();
+  await it.shot('6-chosen');
+  await button('不再使用指定的文件').click();
+  await button('不再使用指定的文件').waitFor({ state: 'detached' });
+
+  const library = path.join(it.home, 'library');
+  mkdirSync(path.join(library, 'sub'), { recursive: true });
+  writeFileSync(path.join(library, 'sub/m.bin'), files['m.bin']);
+  chmodSync(library, 0o555);
+  t.after(() => chmodSync(library, 0o755));
+  const place = page.getByRole('group', { name: '模型' });
+  it.dialogs.push(library);
+  await button('更改', place).click();
+  await button('应用', place).click();
+  await page.getByText('不能写入').waitFor();
+  await it.shot('7-read-only');
+  await button('只读取这里的模型', place).click();
+  await place.getByText(library).waitFor();
+  const { models } = await it.kit.call('locations.get');
+  assert.deepEqual(models.map(l => l.path), [path.join(it.home, 'models'), library]);
+  assert.deepEqual(it.errors, []);
 });
 
 test('a damaged file of the user is replaced only after a second yes', async t => {

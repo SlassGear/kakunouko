@@ -124,6 +124,9 @@ func TestMoveHardLinks(t *testing.T) {
 
 // During the copy and at every step, one of the disks is gone and comes back later.
 func TestMoveWithADiskPulled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder with open files cannot be renamed")
+	}
 	defer func(f func(string, ...string) error, d func(string, string) bool) { osfs.Before, sameDisk = f, d }(osfs.Before, sameDisk)
 	sameDisk = func(string, string) bool { return false }
 	for _, kind := range []string{Models, Components} {

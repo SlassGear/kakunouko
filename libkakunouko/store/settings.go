@@ -338,6 +338,54 @@ func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool)
 	})
 }
 
+// ReadLocation also looks for models in folder, which may be read-only. New ones go where
+// they went.
+func (s *Store) ReadLocation(ctx context.Context, kind, folder string) error {
+	folder, err := s.checkFolder(kind, folder)
+	if err != nil {
+		return err
+	}
+	if kind != Models {
+		return fault.New("request.invalid", nil, "only models can be in a folder that is just read")
+	}
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return offline(folder)
+	}
+	layout, err := s.arrange(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer layout.Release()
+	return s.alsoRead(ctx, folder)
+}
+
+// alsoRead adds a model folder behind the others.
+func (s *Store) alsoRead(ctx context.Context, folder string) error {
+	return s.change(ctx, func(v *settings) error {
+		if slices.ContainsFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }) {
+			return nil
+		}
+		for i := range v.places[Models] {
+			if _, err := os.Stat(v.places[Models][i].Path); err == nil {
+				v.places[Models][i].untouched = false
+			}
+		}
+		p, err := prepare(ctx, folder)
+		if err != nil {
+			p = place{Path: folder} // It may be read-only.
+		}
+		if v.places[Models][0].untouched {
+			first, err := prepare(ctx, v.places[Models][0].Path)
+			if err != nil {
+				return err
+			}
+			v.places[Models][0] = first
+		}
+		v.places[Models] = append(v.places[Models], p)
+		return nil
+	})
+}
+
 // first puts p in front of the others.
 func first(p place, list []place, keep bool) []place {
 	out := []place{p}

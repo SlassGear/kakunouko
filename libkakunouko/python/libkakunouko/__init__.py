@@ -165,9 +165,11 @@ class Kit:
         """Free space of `folder` and what a move there would take along. Fails when it cannot be used."""
         return self.call("locations.check", kind=kind, path=os.path.abspath(folder))
 
-    def set_location(self, kind, folder, *, keep=True):
-        """Use `folder` for new content; with `keep` the folders used so far are still read."""
-        self.call("locations.set", kind=kind, path=os.path.abspath(folder), keep=keep)
+    def set_location(self, kind, folder, *, keep=True, read_only=False):
+        """Use `folder` for new content; with `keep` the folders used so far are still read.
+
+        `read_only` changes nothing about that and also looks for models in `folder`."""
+        self.call("locations.set", kind=kind, path=os.path.abspath(folder), keep=keep, read_only=read_only)
 
     def move_location(self, kind, folder, progress=None, cancelled=None, *, own=False):
         """Take the content along. The app must have stopped using it. `own` includes models the user put there."""

@@ -60,7 +60,7 @@ func bundleFolder(path string) (string, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return "", fault.New("bundle.notFound", map[string]any{"path": path}, "%w", err)
 	}
 	if !info.IsDir() {
 		path = filepath.Dir(path) // The list of the bundle was chosen.
@@ -181,28 +181,7 @@ func (s *Store) ImportBundle(ctx context.Context, path string, o ImportOptions) 
 	}
 	// Last, when every part of the bundle has proved good. New downloads go where they went.
 	folder := filepath.Join(report.Folder, bundleModels)
-	return s.change(ctx, func(v *settings) error {
-		if !slices.ContainsFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }) {
-			for i := range v.places[Models] {
-				if _, err := os.Stat(v.places[Models][i].Path); err == nil {
-					v.places[Models][i].untouched = false
-				}
-			}
-			p, err := prepare(ctx, folder)
-			if err != nil {
-				p = place{Path: folder} // A bundle may be read-only.
-			}
-			if v.places[Models][0].untouched {
-				first, err := prepare(ctx, v.places[Models][0].Path)
-				if err != nil {
-					return err
-				}
-				v.places[Models][0] = first
-			}
-			v.places[Models] = append(v.places[Models], p)
-		}
-		return nil
-	})
+	return s.alsoRead(ctx, folder)
 }
 
 func (i *install) fromBundle(ctx context.Context, c lock.Component, folder string, reference bool) error {
@@ -259,7 +238,7 @@ func (i *install) fromBundle(ctx context.Context, c lock.Component, folder strin
 	if err := osfs.NeedSpace(target, unpackedSize(c)); err != nil {
 		return err
 	}
-	return i.unpack(ctx, c, parts, target)
+	return i.unpack(ctx, c, parts, target, "")
 }
 
 func damagedFile(err error, path string) error {
