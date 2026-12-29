@@ -1,0 +1,72 @@
+// Another tool's update, downloaded and checked by an app that goes on running. On Linux run it below xvfb-run.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
+const here = import.meta.dirname, root = path.resolve(here, '../../..');
+const exe = process.platform === 'win32' ? '.exe' : '';
+const temp = mkdtempSync(path.join(process.env.TEST_TEMP ?? process.env.RUNNER_TEMP ?? os.tmpdir(), 'kakunouko-managed-'));
+const at = (...parts) => path.join(temp, ...parts);
+const run = (file, args) => execFileSync(file, args, { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
+
+for (const name of ['kakunouko', 'kakunouko-release']) run('go', ['build', '-o', at(name + exe), `./cmd/${name}`]);
+mkdirSync(at('site'));
+const target = 'linux-x64-appimage', files = {};
+for (const version of ['1.0.0', '1.1.0']) {
+  const name = `Tool-${version}.AppImage`;
+  writeFileSync(at('site', name), `tool ${version}`);
+  files[version] = JSON.parse(run(at('kakunouko-release' + exe), ['installers', `${target}=${at('site', name)}`]));
+}
+const key = run(at('kakunouko-release' + exe), ['keygen', at('key')]).trim();
+const text = { 'zh-CN': '测试', en: 'test' };
+writeFileSync(at('payload.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', sequence: 1,
+  version: '1.1.0', published_at: '2026-01-01T00:00:00Z', notes: text, files: files['1.1.0'], notices: [], previous: { version: '1.0.0', files: files['1.0.0'] } }));
+run(at('kakunouko-release' + exe), ['sign', at('payload.json'), at('site/latest.json'), `main=${at('key')}`]);
+
+const requests = [];
+const server = createServer((request, response) => {
+  const file = at('site', path.basename(request.url));
+  requests.push(path.basename(request.url));
+  if (!existsSync(file)) return response.writeHead(404).end();
+  response.end(readFileSync(file));
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+writeFileSync(at('test.json'), JSON.stringify({ log: at('log.txt'), program: at('kakunouko' + exe), lock: path.join(root, 'examples/rift-frame.components.json'),
+  site: `http://127.0.0.1:${server.address().port}/`, keys: { main: key }, installed: at('Tool.AppImage') }));
+
+const electron = createRequire(import.meta.url)('electron');
+const child = spawn(electron, [path.join(here, 'managed/main.cjs'), ...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=x11'] : [])],
+  { stdio: 'inherit', env: { ...process.env, SLASSGEAR_HOME: at('home'), HOME: temp, MANAGED_TEST: at('test.json') } });
+const timer = setTimeout(() => child.kill(), 60_000);
+const code = await new Promise(resolve => child.once('close', resolve));
+clearTimeout(timer);
+server.close();
+const log = readFileSync(at('log.txt'), 'utf8');
+console.log(log);
+assert.equal(code, 0);
+assert.equal(log, `checking
+available
+ready
+installing
+failed file.denied
+checking
+available
+ready
+installing
+idle
+now 1.1.0 tool 1.1.0
+checking
+latest
+previous 1.0.0
+ready
+installing
+idle
+now 1.0.0 tool 1.0.0
+`);
+assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again');
+assert.ok(!existsSync(at('home/apps')) || readdirSync(at('home/apps')).length === 0, 'a visitor does not register');
+rmSync(temp, { recursive: true, force: true });

@@ -217,3 +217,9 @@ test('updates', async t => {
   assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack']);
   assert.deepEqual(it.errors, []);
 });
+
+test('only some of the parts', async t => {
+  const { page } = await open(t, 'parts', '?locale=en&sections=locations,usage');
+  await page.getByRole('region', { name: 'Locations' }).waitFor();
+  assert.deepEqual(await page.getByRole('region').evaluateAll(all => all.map(e => e.ariaLabel)), ['Locations', 'Space', 'App updates']);
+});

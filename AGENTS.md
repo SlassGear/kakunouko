@@ -4,7 +4,7 @@ SG 桌面工具共用的下载、组件和更新。格式和规则见 [README.md
 
 - `go vet ./... && go test -race ./...`：检查与测试（Go 1.24+）。
 - `python3 -m unittest discover -s libkakunouko/python/tests`：Python 客户端测试，会先构建并运行真实程序。
-- `cd libkakunouko/electron && npm ci && npm run build && npm test`；`npm run test:update` 用真实安装包更新再退回（Linux 需要显示器或 `xvfb-run`）。
+- `cd libkakunouko/electron && npm ci && npm run build && npm test`；`npm run test:update` 用真实安装包更新再退回，`npm run test:managed` 替别的工具更新（Linux 都需要显示器或 `xvfb-run`）。
 - `cd libkakunouko/react && npm ci && npm run build && npm test`：设置页测试，需要 `npx playwright install chromium-headless-shell`；`SHOTS=<目录>` 保存截图。
 - 推送 `v*` 标签即发布：CI 通过后上传程序、Python wheel、两个 npm 包和 `checksums.txt`。
 - `CGO_ENABLED=0 go build -trimpath ./cmd/...`：构建，发布目标为 windows-x64 与 linux-x64。

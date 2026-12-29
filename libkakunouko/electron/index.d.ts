@@ -42,6 +42,14 @@ export interface UpdaterOptions {
   busy(): Promise<string | null>;
   /** Ends the worker and its GPU processes: the installer cannot replace files they hold open. */
   shutdown(): Promise<void>;
+  /** Updates another tool instead of the running app; only for a launcher. `kit` must have opened that tool's lock. */
+  managed?: {
+    version(): string;
+    /** How that tool is installed, like `installTarget()`. */
+    target: string;
+    /** Puts the checked installer to work. This app goes on running. */
+    install(file: string): Promise<void>;
+  };
 }
 
 export interface Updater {

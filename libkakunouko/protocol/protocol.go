@@ -305,13 +305,17 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 			URLs            []string
 			Keys            map[string]string
 			Channel, Target string
-			MaxAgeSeconds   int64 `json:"max_age_seconds"`
+			Current         string // for a visitor, which has no version of its own
+			MaxAgeSeconds   int64  `json:"max_age_seconds"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
+		if p.Current == "" {
+			p.Current = s.appVersion
+		}
 		return st.CheckRelease(ctx, store.ReleaseOptions{URLs: p.URLs, Keys: p.Keys, Channel: p.Channel, Target: p.Target,
-			Current: s.appVersion, MaxAge: time.Duration(p.MaxAgeSeconds) * time.Second})
+			Current: p.Current, MaxAge: time.Duration(p.MaxAgeSeconds) * time.Second})
 	}
 	return nil, fault.New("request.unknown", map[string]any{"method": r.Method}, "unknown method %s", r.Method)
 }

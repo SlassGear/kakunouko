@@ -7,7 +7,8 @@ const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { app } = require('electron');
 const { AppImageUpdater, NsisUpdater, Provider, CancellationToken } = require('electron-updater');
-const { resolveFiles } = require('electron-updater/out/providers/Provider');
+const { BaseUpdater } = require('electron-updater/out/BaseUpdater');
+const { findFile, resolveFiles } = require('electron-updater/out/providers/Provider');
 
 const KEPT = 'installers.json';
 
@@ -33,6 +34,17 @@ class Pinned extends Provider {
   }
 }
 
+/** Only downloads and checks. The others would replace the app that runs, not another tool. */
+class Fetcher extends BaseUpdater {
+  isUpdaterActive() { return true; }
+  doDownloadUpdate(options) {
+    const { info, provider } = options.updateInfoAndProvider;
+    const fileInfo = findFile(provider.resolveFiles(info), path.extname(info.path).slice(1));
+    return this.executeDownload({ fileExtension: path.extname(info.path).slice(1), fileInfo, downloadUpdateOptions: options,
+      task: (file, request) => this.httpExecutor.download(fileInfo.url, file, request) });
+  }
+}
+
 async function sha512(file) {
   const hash = createHash('sha512');
   for await (const block of createReadStream(file)) hash.update(block);
@@ -43,7 +55,8 @@ async function sha512(file) {
  * See index.d.ts. `kit` is an open Kit; its `updates` folder, which the user can move,
  * holds the downloads and the installers kept for going back.
  */
-function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, shutdown, target = installTarget() }) {
+function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, shutdown, managed, target = managed ? managed.target : installTarget() }) {
+  const current = () => (managed ? managed.version() : app.getVersion());
   if (channel === 'steam') target = '';
   const listeners = new Set();
   let state = { state: 'idle' }, offer = null, previous = null, notices = [], ready = null, stop = null, running = null;
@@ -82,7 +95,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
     if (from !== target) await fs.copyFile(from, target);
     const old = await kept(dir);
     const list = [item, ...old.filter(row => row.version !== item.version)];
-    const stay = list.filter(row => row === item || row.version === app.getVersion());
+    const stay = list.filter(row => row === item || row.version === current());
     for (const row of list) {
       if (!stay.includes(row) && row.file.name !== item.file.name) await fs.rm(path.join(dir, path.basename(row.file.name)), { force: true });
     }
@@ -94,8 +107,9 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
     // Without a publisher name, electron-updater relies on the SHA-512 alone: our
     // installers have no code signature, but the record that names the hash is signed.
     await fs.writeFile(config, 'updaterCacheDirName: cache\n');
-    const Updater = process.platform === 'win32' ? NsisUpdater : AppImageUpdater;
+    const Updater = managed ? Fetcher : process.platform === 'win32' ? NsisUpdater : AppImageUpdater;
     const updater = new Updater();
+    if (managed) updater.currentVersion = new updater.currentVersion.constructor(current()); // Not that of the running app.
     updater.app = Object.create(updater.app, { baseCachePath: { value: dir } });
     updater.updateConfigPath = config; // Before the feed, which it would reset.
     updater.setFeedURL({ provider: 'custom', updateProvider: Pinned, offer: item, base });
@@ -132,7 +146,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
         await updater.checkForUpdates();
         const [downloaded] = await updater.downloadUpdate(token);
         await keep(dir, { version: item.version, file: item.file }, downloaded);
-        ready = { updater, version: item.version };
+        ready = { updater, version: item.version, file };
         return set({ state: 'ready', version: item.version });
       } catch (error) {
         last = error;
@@ -168,7 +182,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       if (running || ready) return state;
       set({ state: 'checking' });
       try {
-        const info = await kit.call('release.check', { urls: releaseUrls, keys, channel, target, max_age_seconds: maxAgeSeconds });
+        const info = await kit.call('release.check', { urls: releaseUrls, keys, channel, target, current: current(), max_age_seconds: maxAgeSeconds });
         notices = info.notices;
         offer = channel === 'steam' ? null : info.update;
         previous = info.previous;
@@ -195,12 +209,26 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       }
       set({ state: 'installing', version: ready.version });
       await shutdown();
+      if (managed) {
+        // This app goes on. After a failure, trying again starts with a check.
+        const { file } = ready;
+        ready = null;
+        try {
+          await managed.install(file);
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        offer = null;
+        set({ state: 'idle' });
+        return;
+      }
       await kit.close(); // The installer replaces its program too.
       ready.updater.quitAndInstall(true, true);
     },
     async previous() {
       if (!target) return null;
-      const older = (await kept(await folder())).find(row => row.version !== app.getVersion() && row.version !== offer?.version);
+      const older = (await kept(await folder())).find(row => row.version !== current() && row.version !== offer?.version);
       const item = older ?? previous;
       return item ? { version: item.version } : null;
     },

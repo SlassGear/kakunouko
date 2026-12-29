@@ -113,6 +113,8 @@ jobs:
       - run: npm test
       - name: Update and go back
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:update
+      - name: Update another tool
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:managed
 
   # What an unsigned program meets on a user's computer. SmartScreen is not covered: it
   # judges downloads in a desktop session.

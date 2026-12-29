@@ -105,7 +105,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | `clean` | `paths`：只删除由 kakunouko 安装且没有工具需要的内容 |
 | `checkup` | `feature` |
 | `diagnostics` | `target`、`logs`：隐去用户名、路径和密钥的 ZIP |
-| `release.check` | `urls`、`keys`、`channel`、`target`、`max_age_seconds` |
+| `release.check` | `urls`、`keys`、`channel`、`target`、`max_age_seconds`；`current`（可选，替别的工具检查时写它的版本） |
 | `cancel` | `id` |
 
 错误的 `key` 是稳定的，由工具翻译；`cancelled` 表示被取消。
