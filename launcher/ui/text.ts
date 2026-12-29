@@ -1,0 +1,103 @@
+import { explain as explainKit, type Problem } from '@slassgear/libkakunouko-react';
+import type { Locale } from './host';
+
+/** Chinese, English. What the kit's page says is in its own table. */
+const table = {
+  name: ['格纳库', 'Kakunouko'],
+  tools: ['工具', 'Tools'],
+  shared: ['共用内容', 'Shared content'],
+  tasks: ['任务', 'Tasks'],
+  settings: ['设置', 'Settings'],
+
+  installed: ['已安装', 'Installed'],
+  more: ['其他 SG 工具', 'Other SG tools'],
+  none: ['还没有找到 SG 工具', 'No SG tools found yet'],
+  noneNote: ['装好的工具打开过一次后会出现在这里。', 'A tool appears here once it has been opened.'],
+  open: ['打开', 'Open'],
+  opening: ['正在打开', 'Opening'],
+  openWeb: ['在线打开', 'Open'],
+  site: ['官网', 'Website'],
+  details: ['管理', 'Manage'],
+  back: ['返回', 'Back'],
+  version: ['版本 {version}', 'Version {version}'],
+  reveal: ['打开所在文件夹', 'Show in folder'],
+  desktop: ['桌面应用', 'Desktop app'],
+  local: ['本地程序', 'Local program'],
+  web: ['网页工具', 'Web tool'],
+  disconnected: ['所在磁盘未连接', 'Its disk is not connected'],
+
+  allReady: ['内容已就绪', 'Everything is ready'],
+  someMissing: ['{n} 项未安装', '{n} not installed'],
+  someDamaged: ['有内容损坏，需要修复', 'Damaged content needs repair'],
+  someOffline: ['有内容所在的磁盘未连接', 'The disk of some content is not connected'],
+  updateTo: ['可更新到 {version}', 'Update to {version}'],
+
+  update: ['更新与退回', 'Updates'],
+  noUpdates: ['这个工具还不能在这里检查更新，请到官网查看新版本。', 'Updates of this tool cannot be checked here yet. See the website for new versions.'],
+  noOwnUpdates: ['格纳库还在开发，暂不提供更新。', 'Kakunouko is in development and has no updates yet.'],
+  goBack: ['退回 {version}', 'Go back to {version}'],
+  website: ['前往官网', 'Open the website'],
+
+  sharedNote: ['模型、运行环境和更新安装包由所有 SG 工具共用，同样的内容只存一份。', 'All SG tools share models, runtimes and update installers. The same content is stored once.'],
+
+  noTasks: ['没有任务', 'No tasks'],
+  noTasksNote: ['安装、修复、更新和搬移都会列在这里，按顺序进行。', 'Installs, repairs, updates and moves are listed here and run one after another.'],
+  clear: ['清除已结束的', 'Clear finished'],
+  cancel: ['取消', 'Cancel'],
+  queued: ['排队中', 'Waiting its turn'],
+  running: ['正在进行', 'In progress'],
+  done: ['已完成', 'Done'],
+  failed: ['没有完成', 'Failed'],
+  cancelled: ['已取消', 'Cancelled'],
+  stopping: ['正在取消', 'Cancelling'],
+  'task.install': ['安装', 'Install'],
+  'task.repair': ['检查并修复', 'Check and repair'],
+  'task.locations.set': ['更改存放位置', 'Change a location'],
+  'task.locations.move': ['搬移内容', 'Move content'],
+  'task.bundle.import': ['导入离线包', 'Import a bundle'],
+  'task.bundle.create': ['制作离线包', 'Create a bundle'],
+  'task.clean': ['清理', 'Delete unused content'],
+  'task.checkup': ['体检', 'Check-up'],
+  'task.diagnostics': ['导出诊断信息', 'Export diagnostics'],
+  'task.update': ['下载更新', 'Download an update'],
+  'task.install-update': ['安装更新', 'Install an update'],
+  'stage.download': ['正在下载', 'Downloading'],
+  'stage.verify': ['正在校验', 'Checking'],
+  'stage.unpack': ['正在解压', 'Unpacking'],
+  'stage.copy': ['正在复制', 'Copying'],
+  'stage.waiting': ['等待其他 SG 工具退出', 'Waiting for other SG tools to close'],
+  'stage.closing.running': ['请关闭这个工具，之后自动安装', 'Close the tool and the installation starts'],
+  'stage.closing.task': ['等待这个工具的其他任务', 'Waiting for its other tasks'],
+
+  theme: ['外观', 'Appearance'],
+  'theme.system': ['跟随系统', 'Same as system'],
+  'theme.light': ['浅色', 'Light'],
+  'theme.dark': ['深色', 'Dark'],
+  language: ['语言', 'Language'],
+  about: ['关于', 'About'],
+  aboutNote: ['格纳库是可选的。卸载它不影响任何 SG 工具，也不会删除模型。', 'Kakunouko is optional. Removing it changes no SG tool and deletes no models.'],
+  close: ['关闭', 'Close'],
+  retry: ['重试', 'Try again'],
+  dismiss: ['知道了', 'Dismiss'],
+
+  'error.tool.unknown': ['没有找到这个工具，它可能已经卸载。', 'This tool was not found. It may have been removed.'],
+  'error.tool.offline': ['{folder} 所在的磁盘没有连接。', 'The disk with {folder} is not connected.'],
+  'error.tool.startFailed': ['没能打开 {path}。', '{path} could not be opened.'],
+  'error.tool.updating': ['正在更新，完成后会自动打开。', 'It is being updated and opens afterwards.'],
+  'error.tool.lockMissing': ['没有找到这个工具的内容清单。请先打开它一次。', 'The list of what this tool needs was not found. Open the tool once.'],
+  'error.lock.invalid': ['读不懂这个工具的内容清单，格纳库可能需要更新。', 'The list of what this tool needs cannot be read. Kakunouko may need an update.'],
+  'error.store.busy': ['另一个 SG 工具正在搬移或清理内容，请稍后重试。', 'Another SG tool is moving or deleting content. Try again later.'],
+} as const satisfies Record<string, readonly [string, string]>;
+
+export type Key = keyof typeof table;
+export type T = (key: Key, values?: Record<string, unknown>) => string;
+
+export const translator = (locale: Locale): T => (key, values = {}) =>
+  table[key][locale === 'zh-CN' ? 0 : 1].replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ''));
+
+export const isKey = (key: string): key is Key => Object.hasOwn(table, key);
+
+export function explain(problem: Problem, locale: Locale): string {
+  const key = `error.${problem.key}`;
+  return isKey(key) ? translator(locale)(key, problem.values) : explainKit(problem, locale);
+}

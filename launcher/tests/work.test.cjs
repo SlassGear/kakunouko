@@ -1,0 +1,103 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { Sessions } = require('../lib/sessions.cjs');
+const { Tasks } = require('../lib/tasks.cjs');
+
+const failure = key => Object.assign(new Error(key), { key });
+const later = () => { let end; const promise = new Promise(resolve => { end = resolve; }); return { promise, end }; };
+
+/** Kits that note what happens; `call` runs the function it is given. */
+function kits(idle) {
+  const log = [];
+  const sessions = new Sessions(async app => {
+    if (app === 'bad') throw failure('tool.lockMissing');
+    log.push(`open ${app}`);
+    return { call: async run => run(), close: async () => { log.push(`close ${app}`); } };
+  }, idle);
+  return { log, sessions };
+}
+
+test('a session is shared, and closed when nobody uses it', async () => {
+  const { log, sessions } = kits(30);
+  const work = later();
+  const busy = sessions.call('a', () => work.promise);
+  await sessions.call('a', () => 1);
+  await sleep(80);
+  assert.deepEqual(log, ['open a']);
+  work.end(5);
+  assert.equal(await busy, 5);
+  await sleep(80);
+  assert.deepEqual(log, ['open a', 'close a']);
+  await sessions.call('a', () => 1);
+  await sessions.renew('a');
+  assert.deepEqual(log, ['open a', 'close a', 'open a', 'close a']);
+});
+
+test('moving waits for the others and holds them back', async () => {
+  const { log, sessions } = kits(10_000);
+  const work = later(), move = later();
+  const busy = sessions.call('a', () => work.promise).then(() => log.push('a done'));
+  await sessions.call('c', () => 1);
+  const moving = sessions.alone('b', () => sessions.call('b', () => { log.push('moving'); return move.promise; }));
+  const second = sessions.alone('a', async () => log.push('second'));
+  await sleep(20);
+  assert.ok(!log.includes('moving') && log.includes('close c'));
+  work.end();
+  await busy;
+  await sleep(20);
+  assert.ok(log.indexOf('close a') < log.indexOf('moving') && log.includes('close a'));
+  let waited = false;
+  const next = sessions.call('c', () => { waited = true; });
+  await sleep(20);
+  assert.ok(!waited && !log.includes('second'));
+  move.end();
+  await Promise.all([moving, second, next]);
+  assert.ok(waited && log.includes('second'));
+  await sessions.closeAll();
+  await assert.rejects(sessions.alone('a', async () => { throw failure('x'); }), { key: 'x' });
+  await sessions.call('c', () => 1); // The gate is open again.
+  await sessions.closeAll();
+  assert.equal(log.filter(x => x.startsWith('open')).length, log.filter(x => x.startsWith('close')).length);
+});
+
+test('a kit that ended or did not start is started again', async () => {
+  const { log, sessions } = kits(10_000);
+  await assert.rejects(sessions.call('bad', () => 1), { key: 'tool.lockMissing' });
+  assert.equal(sessions.all.size, 0);
+  await assert.rejects(sessions.call('a', () => { throw failure('kit.gone'); }), { key: 'kit.gone' });
+  await sessions.call('a', () => 1);
+  await assert.rejects(sessions.call('a', () => { throw failure('disk.full'); }), { key: 'disk.full' });
+  assert.equal(log.filter(x => x === 'open a').length, 2);
+  await sessions.closeAll();
+});
+
+test('tasks run in order, except those that only wait', async () => {
+  const tasks = new Tasks(), first = later(), log = [];
+  const one = tasks.run({ app: 'a', name: 'install' }, async (_signal, progress) => { progress({ percent: 1 }); await first.promise; log.push(1); return 'ok'; });
+  const two = tasks.run({ app: 'b', name: 'install' }, async () => { log.push(2); throw failure('disk.full'); }).catch(e => e.key);
+  const three = tasks.run({ app: 'b', name: 'install' }, async () => log.push(3)).catch(e => e.key);
+  const now = tasks.run({ app: 'c', name: 'install-update', queued: false }, async () => log.push(0));
+  await now;
+  assert.deepEqual(tasks.toJSON().map(t => t.state), ['done', 'queued', 'queued', 'running']);
+  assert.deepEqual(tasks.active('b').length, 2);
+  tasks.cancel(3);
+  first.end();
+  assert.deepEqual(await Promise.all([one, two, three]), ['ok', 'disk.full', 'cancelled']);
+  assert.deepEqual(log, [0, 1, 2]);
+  assert.deepEqual(tasks.toJSON().map(t => t.state), ['done', 'cancelled', 'failed', 'done']);
+  assert.ok(tasks.toJSON().every(t => !('stop' in t)));
+});
+
+test('a running task is stopped, and the list stays short', async () => {
+  const tasks = new Tasks();
+  const running = tasks.run({ app: 'a', name: 'install' }, signal => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(failure('cancelled')))));
+  await sleep(5);
+  for (let i = 0; i < 40; i++) await tasks.run({ app: 'b', name: 'usage', queued: false }, async () => {});
+  assert.equal(tasks.list.length, 31); // The unfinished one stays however old it is.
+  tasks.cancel(1);
+  assert.ok(tasks.list.at(-1).stopping);
+  await assert.rejects(running, { key: 'cancelled' });
+  tasks.clear();
+  assert.deepEqual(tasks.toJSON(), []);
+});

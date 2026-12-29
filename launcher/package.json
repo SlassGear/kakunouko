@@ -1,0 +1,79 @@
+{
+  "name": "kakunouko-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kakunouko: opens, updates and repairs the SlassGear desktop tools",
+  "desktopName": "io.github.slassgear.kakunouko.launcher",
+  "author": "SlassGear",
+  "license": "FSL-1.1-MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "kit": "node scripts/kit.mjs",
+    "build": "tsc --noEmit && vite build",
+    "start": "electron .",
+    "pack": "electron-builder --publish never",
+    "test": "node --test tests/*.test.cjs",
+    "test:e2e": "node tests/headless.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "1.84.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.0"
+  },
+  "build": {
+    "appId": "io.github.slassgear.kakunouko",
+    "productName": "Kakunouko",
+    "artifactName": "Kakunouko-Launcher-${version}-${os}-${arch}.${ext}",
+    "directories": { "output": "release" },
+    "npmRebuild": false,
+    "files": [
+      "dist/**",
+      "main.cjs",
+      "preload.cjs",
+      "lib/**",
+      "catalog.json",
+      "package.json",
+      "kit/index.cjs",
+      "branding/icon.png",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      { "from": "kit/bin", "to": "bin" },
+      { "from": "kit/THIRD_PARTY.txt", "to": "THIRD_PARTY.txt" },
+      { "from": "components.json", "to": "components.json" },
+      { "from": "releases.json", "to": "releases.json" },
+      { "from": "../LICENSE", "to": "LICENSE" }
+    ],
+    "win": {
+      "icon": "branding/icon.png",
+      "target": [{ "target": "nsis", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "syncDesktopName": true,
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "tar.gz", "arch": ["x64"] }
+      ],
+      "category": "Utility",
+      "icon": "branding/icon.png",
+      "maintainer": "SlassGear"
+    }
+  }
+}

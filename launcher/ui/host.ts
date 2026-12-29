@@ -1,0 +1,113 @@
+import { Environment, type Bridge, type Feature, type Problem, type Progress, type Text, type Updates, type UpdateState, type Notice } from '@slassgear/libkakunouko-react';
+import catalog from '../catalog.json';
+import type { UnitId } from './slassgear-vi';
+
+export type Locale = 'zh-CN' | 'en';
+export type Theme = 'system' | 'light' | 'dark';
+export interface Settings { theme: Theme; locale: Locale | '' }
+export interface Info { version: string; own: string; settings: Settings; locale: Locale; platform: string }
+export interface Tool { app: string; version: string; path: string; connected: boolean; updates: boolean }
+export interface Task {
+  id: number; app: string; name: string; feature?: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  progress: (Omit<Progress, 'stage'> & { stage: Progress['stage'] | 'closing'; reason?: string; percent?: number }) | null;
+  stopping: boolean; problem?: Problem;
+}
+export interface UpdateInfo { active: boolean; state: UpdateState; notices: Notice[]; previous: { version: string } | null }
+
+type Answer<T> = Promise<{ result?: T; problem?: Problem }>;
+interface Host {
+  info(): Answer<Info>;
+  settings(change: Partial<Settings>): Answer<{ settings: Settings; locale: Locale }>;
+  tools(): Answer<Tool[]>;
+  features(app: string): Answer<string[]>;
+  open(app: string): Answer<void>;
+  reveal(app: string): Answer<void>;
+  page(address: string): Answer<void>;
+  choose(kind: 'folder' | 'file' | 'save', name?: string): Answer<string | null>;
+  call(id: number, app: string, method: string, params: object): Answer<unknown>;
+  cancel(id: number): void;
+  tasks(): Answer<Task[]>;
+  cancelTask(id: number): Answer<void>;
+  clearTasks(): Answer<void>;
+  updates(app: string, action: string): Answer<unknown>;
+  onTools(listener: () => void): () => void;
+  onTasks(listener: (tasks: Task[]) => void): () => void;
+  onProgress(listener: (id: number, progress: Progress) => void): () => void;
+  onUpdates(listener: (app: string) => void): () => void;
+}
+export const host = (window as unknown as { launcher: Host }).launcher;
+
+/** The result, or the problem as an exception. */
+export async function ask<T>(answer: Answer<T>): Promise<T> {
+  const { result, problem } = await answer;
+  if (problem) throw problem;
+  return result as T;
+}
+
+export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; open?: string; features?: Record<string, Text> }
+export const entries = catalog.tools as Entry[];
+export const entryOf = (app: string) => entries.find(e => e.app === app);
+const common = catalog.features as Record<string, Text>;
+
+/** A tool that the catalogue does not describe is shown with its own ids. */
+const titleOf = (app: string, feature: string): Text => entryOf(app)?.features?.[feature] ?? common[feature] ?? { 'zh-CN': feature, en: feature };
+export const featureTitle = (app: string, feature: string, locale: Locale) => titleOf(app, feature)[locale];
+
+/** The page in the user's language. */
+export const pageOf = (address: string, locale: Locale) => (locale === 'en' ? `en/${address}` : address);
+
+let next = 1;
+const progressOf = new Map<number, (p: Progress) => void>();
+host.onProgress((id, progress) => progressOf.get(id)?.(progress));
+
+const bridge = (app: string): Bridge => ({
+  async call<T>(method: string, params: object = {}, { progress, signal }: { progress?: (p: Progress) => void; signal?: AbortSignal } = {}) {
+    const id = next++;
+    if (progress) progressOf.set(id, progress);
+    const cancel = () => host.cancel(id);
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      return await ask(host.call(id, app, method, params)) as T;
+    } finally {
+      progressOf.delete(id);
+      signal?.removeEventListener('abort', cancel);
+    }
+  },
+  chooseFolder: () => ask(host.choose('folder')),
+  chooseFile: () => ask(host.choose('file')),
+  saveFile: (name: string) => ask(host.choose('save', name)),
+});
+
+const environments = new Map<string, Promise<Environment>>();
+
+/** One per tool and version for the whole life of the window, so that its tasks go on on every page. */
+export function environmentOf(app: string, version: string): Promise<Environment> {
+  const key = `${app} ${version}`;
+  let env = environments.get(key);
+  if (!env) {
+    env = ask(host.features(app)).then(ids => new Environment(bridge(app), ids.map((id): Feature => ({ id, title: titleOf(app, id) }))));
+    env.catch(() => environments.delete(key));
+    environments.set(key, env);
+  }
+  return env;
+}
+
+let shared: Environment | undefined;
+/** For the folders themselves, whichever tools are installed. */
+export const sharedEnvironment = (own: string) => shared ??= new Environment(bridge(own), []);
+
+const made = new Map<string, Updates>();
+export function updatesOf(app: string, page: string): Updates {
+  let updates = made.get(app);
+  if (!updates) {
+    const act = (action: string) => () => ask(host.updates(app, action));
+    updates = {
+      get: act('get') as Updates['get'],
+      onChange: listener => host.onUpdates(changed => { if (changed === app) listener(); }),
+      check: act('check'), download: act('download'), cancel: act('cancel'), installAndRestart: act('installAndRestart'),
+      prepareGoBack: act('prepareGoBack'), openDownloadPage: () => ask(host.page(page)),
+    };
+    made.set(app, updates);
+  }
+  return updates;
+}

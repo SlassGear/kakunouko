@@ -1,0 +1,90 @@
+{
+  "tools": [
+    {
+      "unit": "01",
+      "app": "rift-frame",
+      "kind": "desktop",
+      "page": "tools/h3-character-studio/",
+      "features": {
+        "h3-comfyui": {
+          "zh-CN": "动作生成（MiniMax H3）",
+          "en": "Motion generation (MiniMax H3)"
+        }
+      }
+    },
+    {
+      "unit": "03",
+      "app": "tape-deck",
+      "kind": "desktop",
+      "page": "tools/ace-music-studio/"
+    },
+    {
+      "unit": "04",
+      "app": "shot-rail",
+      "kind": "desktop",
+      "page": "tools/shot-rail/"
+    },
+    {
+      "unit": "05",
+      "app": "silent-cartographer",
+      "kind": "desktop",
+      "page": "tools/silent-cartographer/",
+      "features": {
+        "core-krea2": {
+          "zh-CN": "Krea 2",
+          "en": "Krea 2"
+        },
+        "core-moss": {
+          "zh-CN": "MOSS-Image",
+          "en": "MOSS-Image"
+        },
+        "core-zimage": {
+          "zh-CN": "Z-Image",
+          "en": "Z-Image"
+        },
+        "pack-pixel-art": {
+          "zh-CN": "像素画",
+          "en": "Pixel art"
+        },
+        "pack-krea2-edit": {
+          "zh-CN": "编辑与局部重绘",
+          "en": "Editing and inpainting"
+        },
+        "pack-nsfw-uncensored": {
+          "zh-CN": "成人内容（可选）",
+          "en": "Adult content (optional)"
+        },
+        "pack-sr-upscalers": {
+          "zh-CN": "放大与抠图",
+          "en": "Upscaling and cut-outs"
+        }
+      }
+    },
+    {
+      "unit": "00",
+      "app": "magi-dock",
+      "kind": "local",
+      "page": "tools/magi-dock/"
+    },
+    {
+      "unit": "02",
+      "app": "null-matte",
+      "kind": "web",
+      "page": "tools/matting/",
+      "open": "apps/matting/"
+    },
+    {
+      "unit": "06",
+      "app": "beat-cel",
+      "kind": "web",
+      "page": "tools/beat-cel/",
+      "open": "apps/cadence/"
+    }
+  ],
+  "features": {
+    "runtime": {
+      "zh-CN": "运行环境",
+      "en": "Runtime"
+    }
+  }
+}
