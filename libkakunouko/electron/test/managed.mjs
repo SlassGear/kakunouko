@@ -101,6 +101,28 @@ waiting
 checking
 latest
 now 1.2.0 tool 1.2.0
+-- the tool is opened after the last look, then closed
+checking
+available
+ready
+installing
+waiting
+installing
+idle
+now 1.1.0 tool 1.1.0
+-- the file of the tool is replaced, but it has not run yet
+checking
+available
+ready
+checking
+available
+now by hand
+-- the tool is gone while it is waited for
+ready
+waiting
+failed tool.unknown
+checking
+available
 `);
 assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again, and after a change the copy that was checked');
 assert.ok(!existsSync(at('home/apps')) || readdirSync(at('home/apps')).length === 0, 'a visitor does not register');

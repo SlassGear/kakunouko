@@ -58,6 +58,11 @@ async function sha512(file) {
 function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, shutdown, managed, target = managed ? managed.target : installTarget() }) {
   const current = () => (managed ? managed.version() : app.getVersion());
   if (channel === 'steam') target = '';
+  /** Changes with the version, and with the file of another tool, which may not have run since. */
+  const mark = async () => {
+    const info = managed?.path && await fs.stat(managed.path()).catch(() => null);
+    return [current(), info?.size, info?.mtimeMs].join(' ');
+  };
   const listeners = new Set();
   let state = { state: 'idle' }, offer = null, previous = null, notices = [], ready = null, stop = null, running = null;
 
@@ -123,7 +128,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
   }
 
   async function fetch(item) {
-    const from = current();
+    const from = await mark();
     const dir = await folder();
     stop = new CancellationToken();
     const token = stop;
@@ -203,34 +208,35 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
     },
     async installAndRestart() {
       if (!ready) throw new Error('No update is ready');
-      for (let reason; (reason = await busy()) !== null;) {
-        set({ state: 'waiting', version: ready.version, reason });
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (state.state !== 'waiting') return; // cancelled
-      }
-      if (current() !== ready.from) { // The tool was updated in another way meanwhile.
-        ready = null;
-        await this.check();
-        return;
-      }
-      set({ state: 'installing', version: ready.version });
-      // The folder is shared and time has passed. After a failure, trying again starts with a check.
-      const { file, sha512: wanted } = ready;
-      if (await sha512(file).catch(() => '') !== wanted) {
-        ready = null;
-        fail(Object.assign(new Error(`${file} was changed after it was checked`), { key: 'update.damaged' }));
-        return;
-      }
-      await shutdown();
-      if (managed) { // This app goes on.
-        ready = null;
-        try {
-          await managed.install(file, wanted);
-        } catch (error) {
-          fail(error);
-          return;
+      const { from, file, sha512: wanted } = ready;
+      const same = async () => await mark() === from, intact = async () => await sha512(file).catch(() => '') === wanted;
+      try {
+        for (let done = false; !done;) {
+          for (let reason; (reason = await busy()) !== null;) {
+            set({ state: 'waiting', version: ready.version, reason });
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (state.state !== 'waiting') return; // cancelled
+          }
+          if (!await same()) { // The tool was updated in another way meanwhile.
+            ready = null;
+            await this.check();
+            return;
+          }
+          set({ state: 'installing', version: ready.version });
+          // The folder is shared and time has passed.
+          if (!await intact()) throw Object.assign(new Error(`${file} was changed after it was checked`), { key: 'update.damaged' });
+          await shutdown();
+          if (!managed) break;
+          // This app goes on. A tool that was opened just now is waited for again.
+          done = await managed.install(file, wanted, async () => await busy() === null && await same() && await intact()) !== false;
         }
-        offer = null;
+      } catch (error) { // Trying again starts with a check.
+        ready = null;
+        fail(error);
+        return;
+      }
+      if (managed) {
+        ready = offer = null;
         set({ state: 'idle' });
         return;
       }

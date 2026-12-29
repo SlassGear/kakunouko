@@ -15,12 +15,14 @@ app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   // As a visitor, so what the tool said about itself stays as it is.
   const kit = await Kit.open({ program: test.program, lock: test.lock, version: '' });
-  let version = '1.0.0', refuse = true, busy = async () => null;
+  let version = '1.0.0', refuse = true, busy = async () => null, before = null;
   const create = base => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + 'latest.json'], keys: test.keys, downloadBases: [base],
     busy: () => busy(), shutdown: async () => {},
     managed: {
-      version: () => version, target: 'linux-x64-appimage',
-      install: async (file, sha512) => {
+      version: () => version, path: () => test.installed, target: 'linux-x64-appimage',
+      install: async (file, sha512, still) => {
+        if (before) await before();
+        if (!await still()) return false;
         if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what was signed');
         if (refuse) throw Object.assign(new Error('refused'), { key: 'file.denied' });
         copyFileSync(file, test.installed);
@@ -77,6 +79,33 @@ app.whenReady().then(async () => {
   busy = async () => { if (version === '1.2.0') return null; version = '1.2.0'; return 'running'; };
   await updater.installAndRestart();
   say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the tool is opened after the last look, then closed');
+  version = '1.0.0';
+  let open = 0;
+  busy = async () => (open > 0 && open-- ? 'running' : null);
+  before = async () => { before = null; open = 2; };
+  await updater.check();
+  await updater.download();
+  await updater.installAndRestart();
+  say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the file of the tool is replaced, but it has not run yet');
+  version = '1.0.0';
+  busy = async () => null;
+  await updater.check();
+  await updater.download();
+  writeFileSync(test.installed, 'by hand');
+  await updater.installAndRestart();
+  say(`now ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the tool is gone while it is waited for');
+  await updater.download();
+  let asked = 0;
+  busy = async () => { if (asked++) throw Object.assign(new Error('gone'), { key: 'tool.unknown' }); return 'running'; };
+  await updater.installAndRestart();
+  busy = async () => null;
+  await updater.check();
   await kit.close();
   app.exit(0);
 });
