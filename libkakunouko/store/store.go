@@ -160,6 +160,15 @@ func (s *Store) register(ctx context.Context, o Options) error {
 	for _, c := range s.components {
 		now.Needs = append(now.Needs, need(c))
 	}
+	if raw, ok := fields["path"]; ok && o.Path == "" {
+		// A command line of the same tool does not know where the app is.
+		if err := json.Unmarshal(raw, &o.Path); err != nil {
+			return fault.New("store.damaged", map[string]any{"file": path}, "%s: %w", path, err)
+		}
+		if o.Path != "" && gone(o.Path) {
+			o.Path = ""
+		}
+	}
 	versions = slices.DeleteFunc(versions, func(v appVersion) bool { return v.Version == now.Version })
 	versions = append([]appVersion{now}, versions...)
 	versions = versions[:min(len(versions), 2)]

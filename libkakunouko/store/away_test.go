@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,5 +182,30 @@ func TestAModelFolderThatIsOnlyRead(t *testing.T) {
 	key(t, s.ReadLocation(ctx, Models, filepath.Join(w.home, "none")), "location.offline")
 	if err := s.ReadLocation(ctx, Components, folder); err == nil {
 		t.Error("packs are not looked for in folders of others")
+	}
+}
+
+func TestAnAppKeepsItsPath(t *testing.T) {
+	w := newWorld(t)
+	root := filepath.Join(w.home, "root")
+	app := put(t, filepath.Join(w.home, "app", "tool"), "x")
+	path := func(given string) (out string) {
+		s, err := Open(ctx, Options{Root: root, Models: w.home, Lock: w.lock, LockPath: "/x", Version: "1.0.0", Path: given, Fetcher: w.fetcher})
+		check(t, err)
+		s.Close()
+		data, err := os.ReadFile(filepath.Join(root, "apps", "one.json"))
+		check(t, err)
+		var fields struct{ Path string }
+		check(t, json.NewDecoder(bytes.NewReader(data)).Decode(&fields))
+		return fields.Path
+	}
+	for _, step := range []struct{ given, want string }{{"", ""}, {app, app}, {"", app}, {app + "2", app + "2"}, {app, app}} {
+		if got := path(step.given); got != step.want {
+			t.Errorf("after %q: %q", step.given, got)
+		}
+	}
+	check(t, os.Remove(app))
+	if got := path(""); got != "" {
+		t.Errorf("an uninstalled app is still at %s", got)
 	}
 }
