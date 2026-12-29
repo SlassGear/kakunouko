@@ -1,0 +1,52 @@
+# The release workflow runs scripts/pack.sh first; it puts the clients into out/.
+version: 2
+project_name: kakunouko
+
+builds:
+  - id: kakunouko
+    main: ./cmd/kakunouko
+    binary: kakunouko
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+  - id: release
+    main: ./cmd/kakunouko-release
+    binary: kakunouko-release
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: ["-s -w"]
+
+archives:
+  - &archive
+    id: kakunouko
+    ids: [kakunouko]
+    formats: [tar.gz]
+    format_overrides: [{goos: windows, formats: [zip]}]
+    name_template: "kakunouko-{{ .Version }}-{{ .Os }}-x64"
+    files:
+      - LICENSE
+      - src: out/THIRD_PARTY.txt
+        strip_parent: true
+  - <<: *archive
+    id: release
+    ids: [release]
+    name_template: "kakunouko-release-{{ .Version }}-{{ .Os }}-x64"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  extra_files: &clients
+    - glob: ./out/*.whl
+    - glob: ./out/*.tgz
+
+changelog:
+  use: git
+  sort: asc
+
+release:
+  prerelease: auto
+  extra_files: *clients

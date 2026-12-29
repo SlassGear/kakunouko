@@ -35,6 +35,49 @@ type unit struct {
 	info os.FileInfo
 }
 
+// Candidate describes a folder before the user decides to use it.
+type Candidate struct {
+	Path string `json:"path"`
+	Free *int64 `json:"free"`
+	// What a move from the current folder would take along, and, of models, what the
+	// user put there and stays unless asked for.
+	Installed int64 `json:"installed"`
+	Own       int64 `json:"own"`
+}
+
+// CheckLocation refuses folders that cannot be used and changes nothing.
+func (s *Store) CheckLocation(kind, folder string) (*Candidate, error) {
+	folder, err := s.checkFolder(kind, folder)
+	if err != nil {
+		return nil, err
+	}
+	value, err := s.settings()
+	if err != nil {
+		return nil, err
+	}
+	out := &Candidate{Path: folder}
+	if n, err := osfs.Free(folder); err == nil {
+		out.Free = &n
+	}
+	from := value.places[kind][0]
+	if _, err := os.Stat(from.Path); err != nil || !from.online() || same(from.Path, folder) {
+		return out, nil
+	}
+	size := func(own bool) (total int64, err error) {
+		units, err := s.units(kind, from.Path, own)
+		for _, u := range units {
+			total += u.size
+		}
+		return total, err
+	}
+	if out.Installed, err = size(false); err != nil || kind != Models {
+		return out, err
+	}
+	all, err := size(true)
+	out.Own = all - out.Installed
+	return out, err
+}
+
 // MoveLocation takes the content of one kind to another folder. The originals go last,
 // when every copy is verified and no other tool is using them. At every moment in
 // between, both folders together hold everything and both are read.

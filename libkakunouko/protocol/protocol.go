@@ -216,6 +216,12 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 		return nil, st.SetMirrors(ctx, p)
 	case "locations.get":
 		return st.Locations()
+	case "locations.check":
+		p, err := params[struct{ Kind, Path string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.CheckLocation(p.Kind, p.Path)
 	case "locations.set":
 		p, err := params[struct {
 			Kind, Path string

@@ -153,6 +153,10 @@ class Kit:
         """Folders by kind (models, components, updates). The first of each receives what is new."""
         return self.call("locations.get")
 
+    def check_location(self, kind, folder):
+        """Free space of `folder` and what a move there would take along. Fails when it cannot be used."""
+        return self.call("locations.check", kind=kind, path=os.path.abspath(folder))
+
     def set_location(self, kind, folder, *, keep=True):
         """Use `folder` for new content; with `keep` the folders used so far are still read."""
         self.call("locations.set", kind=kind, path=os.path.abspath(folder), keep=keep)

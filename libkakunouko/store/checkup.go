@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
+	"github.com/SlassGear/kakunouko/libkakunouko/lock"
 )
 
 const (
@@ -83,14 +84,11 @@ func (s *Store) Checkup(ctx context.Context, feature string) ([]Finding, error) 
 			add("component.missing", Failed, "install", values)
 		}
 		if st.State == Missing || st.State == Partial || st.State == Damaged {
-			c, err := s.component(st.ID)
-			if err != nil {
-				return nil, err
-			}
 			missing = append(missing, st.ID)
-			needs[kindOf(c)] += st.Download
-			if kindOf(c) == Components {
-				needs[Components] += unpackedSize(c)
+			if st.Kind == lock.Model {
+				needs[Models] += st.Disk
+			} else {
+				needs[Components] += st.Disk
 			}
 		}
 	}

@@ -155,6 +155,37 @@ class ClientTest(unittest.TestCase):
         kit.diagnostics(self.home / "out.zip", [self.lock])
         self.assertTrue((self.home / "out.zip").is_file())
 
+    @unittest.skipUnless(os.environ.get("KAKUNOUKO_OLD"), "KAKUNOUKO_OLD names an older program")
+    def test_beside_an_older_version(self):
+        """Two tools on one computer, one of which still ships the older program."""
+        new, other = self.kit(), self.home / "other.json"
+        other.write_text(self.lock.read_text(encoding="utf-8").replace('"app": "test"', '"app": "older"'), encoding="utf-8")
+
+        def old():
+            kit = Kit(os.environ["KAKUNOUKO_OLD"], other, "0.9.0")
+            self.addCleanup(kit.close)
+            return kit
+
+        first = old()
+        first.install("all")
+        self.assertTrue(new.ready("all"))
+        self.assertEqual({tuple(row["apps"]) for row in new.usage()}, {("older", "test")})
+        first.close()
+        self.files.clear()
+        new.move_location("components", self.home / "new" / "components")
+        new.move_location("models", self.home / "new" / "models")
+        new.repair("all")
+        second = old()
+        self.assertTrue(second.ready("all"))
+        second.repair("all")
+        new.close()
+        second.move_location("models", self.home / "back")
+        second.close()
+        new = Kit(self.program, self.lock, "1.0.0")
+        self.addCleanup(new.close)
+        self.assertTrue(new.path("model").is_relative_to(self.home / "back"))
+        self.assertTrue(new.ready("all"))
+
     def test_errors_carry_keys(self):
         kit = self.kit()
         with self.assertRaises(KitError) as caught:

@@ -2,10 +2,11 @@
 
 SlassGear 桌面工具共用的下载、组件和更新。
 
-> **尚未可用于正式版本。** 下载、安装、修复、收编和改位置已可用；离线包、体检、清理和应用更新还没有做。没有发布任何版本。
+> **还没有工具在正式版本里使用。** `v0.x` 供各工具接入和测试，接口可能变化；共用目录的格式从 `v0.1.0` 起只做兼容扩展。
 
 - `kakunouko`：命令行程序，随各工具分发。
-- `libkakunouko`：供工具集成的核心。工具只需要它，不需要启动器。
+- `libkakunouko`：供工具集成的核心和 Python、Electron、React 客户端。工具只需要它，不需要启动器。
+- `kakunouko-release`：维护者用，生成密钥、签更新记录。
 - 格纳库：以后管理所有 SG 工具的启动器，还没有开始。
 
 ```
@@ -64,7 +65,17 @@ go build ./cmd/kakunouko
 
 ## 集成
 
-工具启动 `kakunouko serve`，在标准输入输出上逐行收发 JSON。没有端口；标准输入关闭后它停止任务并退出。Python 用 `libkakunouko/python`。
+工具启动 `kakunouko serve`，在标准输入输出上逐行收发 JSON。没有端口；标准输入关闭后它停止任务并退出。
+
+每个 Release 附带 `kakunouko` 程序和下面三个客户端，用 `checksums.txt` 核对。不发布到 PyPI 或 npm。
+
+| 客户端 | 用途 |
+|---|---|
+| `libkakunouko`（Python） | 工具的 worker 和命令行调用 `kakunouko` |
+| `@slassgear/libkakunouko-electron` | 主进程调用 `kakunouko`；应用自身的更新和退回（NSIS、AppImage） |
+| `@slassgear/libkakunouko-react` | “环境与模型”设置页和更新提示，中英文。应用实现 `Bridge` 和 `Updates` 两个接口 |
+
+React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`border` 等），需要在样式里加一行 `@source`，指向包内的 `dist`。
 
 ```
 → {"id":1,"method":"hello","params":{"protocol":1,"lock":"/…/components.json","version":"0.15.0"}}
@@ -82,12 +93,25 @@ go build ./cmd/kakunouko
 | `adopt` | `component`、`folder`：原地沿用旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |
 | `locations.get` | |
+| `locations.check` | `kind`、`path`：能否使用、剩余空间、搬移的大小；不改动任何内容 |
 | `locations.set` | `kind`、`path`、`keep`（默认保留原来的文件夹） |
 | `locations.move` | `kind`、`path`、`own`（连同用户放入的模型） |
 | `mirrors.get`、`mirrors.set` | `models`、`packs`：设置后只用这个地址 |
+| `bundle.inspect` | `path`：离线包的文件夹 |
+| `bundle.import` | `path`、`model_folder`（用户确认过的位置）、`reference`（模型留在离线包里直接使用） |
+| `bundle.create` | `folder`、`features`、`platform` |
+| `usage` | |
+| `clean` | `paths`：只删除由 kakunouko 安装且没有工具需要的内容 |
+| `checkup` | `feature` |
+| `diagnostics` | `target`、`logs`：隐去用户名、路径和密钥的 ZIP |
+| `release.check` | `urls`、`keys`、`channel`、`target`、`max_age_seconds` |
 | `cancel` | `id` |
 
 错误的 `key` 是稳定的，由工具翻译；`cancelled` 表示被取消。
+
+## 离线包
+
+离线包就是一个文件夹：模型在 `models/<path>`，运行包的分卷直接放在旁边。能不能用只看文件是否与应用自己的组件清单一致，所以各工具以前发出的离线包仍可导入。导入时逐个校验 SHA-256。
 
 ## 更新记录
 
@@ -96,6 +120,7 @@ go build ./cmd/kakunouko
 - 应用内置两把公钥，平时用一把，另一把离线备用；私钥不放网站服务器，也不放 CI。
 - `sequence` 每次发布加一。应用拒绝比见过的更小的值，防止有人用旧记录骗用户降级。
 - `files` 只列能在应用内更新的安装包，用 SHA-512（electron-updater 使用的算法）。
+- `previous`：可选，上一版的 `version` 和 `files`，本机没有保留安装包时用它退回。
 - `notices` 是公告，必须写到期时间。
 
 ## 退回上一版
