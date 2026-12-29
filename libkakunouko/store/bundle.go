@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -181,7 +182,26 @@ func (s *Store) ImportBundle(ctx context.Context, path string, o ImportOptions) 
 	}
 	// Last, when every part of the bundle has proved good. New downloads go where they went.
 	folder := filepath.Join(report.Folder, bundleModels)
-	return s.alsoRead(ctx, folder)
+	content, err := bundled(folder)
+	if err != nil {
+		return err
+	}
+	return s.alsoRead(ctx, folder, content)
+}
+
+// bundled lists the models of a bundle, also those that this app does not know.
+func bundled(folder string) ([]string, error) {
+	out := []string{}
+	base := real(folder)
+	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == markerName {
+			return err
+		}
+		name, err := filepath.Rel(base, path)
+		out = append(out, filepath.ToSlash(name))
+		return err
+	})
+	return out, err
 }
 
 func (i *install) fromBundle(ctx context.Context, c lock.Component, folder string, reference bool) error {
@@ -543,7 +563,7 @@ func awayDisk(program string) bool {
 // Clean removes the named things, which Usage must report as removable, and returns the
 // bytes they took. locks are as for Usage.
 func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress), locks ...string) (int64, error) {
-	layout, err := s.arrange(ctx, nil)
+	layout, err := s.arrange(ctx, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
 	if err != nil {
 		return 0, err
 	}

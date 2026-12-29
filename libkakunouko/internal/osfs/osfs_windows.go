@@ -67,5 +67,7 @@ func CrossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_
 
 func renameNew(from, to string) error { return renameUnlessThere(from, to) }
 
+const SyncsFolders = false
+
 // Windows has no such call for folders; NTFS keeps names in its journal.
 func syncFolder(string) error { return nil }

@@ -331,10 +331,10 @@ func TestMoveLeavesOtherPlacesAlone(t *testing.T) {
 		s := w.open("one")
 		models := filepath.Join(w.home, "models")
 		more := filepath.Join(models, "bundle", "models")
-		check(t, s.SetLocation(ctx, Components, filepath.Join(models, "packs"), false))
-		check(t, s.SetLocation(ctx, Models, more, true))
+		check(t, s.SetLocation(ctx, Components, filepath.Join(models, "packs"), false, nil))
+		check(t, s.SetLocation(ctx, Models, more, true, nil))
 		put(t, filepath.Join(more, "x.bin"), "x")
-		check(t, s.SetLocation(ctx, Models, models, true))
+		check(t, s.SetLocation(ctx, Models, models, true, nil))
 		w.install(s, InstallOptions{})
 		pack, _ := w.ready(s)
 		put(t, filepath.Join(models, "mine.bin"), "mine")
@@ -428,7 +428,7 @@ func TestMoveDoesNotVouchForChangedFiles(t *testing.T) {
 			t.Error("it was taken without asking")
 		}
 		check(t, s.MoveLocation(ctx, Models, filepath.Join(w.home, "last"), MoveOptions{}))
-		check(t, s.SetLocation(ctx, Models, filepath.Dir(filepath.Dir(model)), true))
+		check(t, s.SetLocation(ctx, Models, filepath.Dir(filepath.Dir(model)), true, nil))
 		check(t, s.MoveLocation(ctx, Models, filepath.Join(w.home, "to"), MoveOptions{Own: true}))
 		if got := states(t, s); got[1] != Unverified {
 			t.Errorf("state = %v", got[1])

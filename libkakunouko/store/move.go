@@ -49,6 +49,9 @@ func (s *Store) CheckLocation(kind, folder string) (*Candidate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := value.known(folder); err != nil {
+		return nil, err
+	}
 	out := &Candidate{Path: folder}
 	if n, err := osfs.Free(folder); err == nil {
 		out.Free = &n
@@ -166,14 +169,17 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 	if err != nil {
 		return err
 	}
+	if err := value.known(to); err != nil {
+		return err
+	}
 	from := value.origin(kind, to)
 	if from.untouched {
 		if _, err := os.Stat(from.Path); err != nil {
-			p, err := prepare(ctx, to)
-			if err != nil {
+			return s.change(ctx, func(v *settings) error {
+				p, err := prepare(ctx, to)
+				v.places[kind] = []place{p}
 				return err
-			}
-			return s.change(ctx, func(v *settings) error { v.places[kind] = []place{p}; return nil })
+			})
 		}
 	}
 	if !from.online() {
@@ -237,6 +243,7 @@ type unit struct {
 	fresh    bool        // which this move has copied
 	replaces bool        // the new folder has a pack that lacks part of this one
 	waiting  bool        // for its place, under the working name
+	brought  bool        // to the new folder, by this move
 }
 
 // link is one of the user's that leads to something else in the same folder.
@@ -245,7 +252,7 @@ type link struct {
 	text     string // as written, "" for a full path
 }
 
-const movingPrefix = ".moving-"
+const movingPrefix, oldPrefix = ".moving-", "old-"
 
 // unfinishedWork are files that only we make, and that nobody needs after a move or a
 // check that was killed: what they were made from is still there.
@@ -395,12 +402,23 @@ func inner(base, folder, to, name string) (l *link, end string) {
 		if end == "" && !exists(filepath.Join(to, rel)) {
 			return nil, "" // It led nowhere before, too.
 		}
-		if filepath.IsAbs(text) {
+		if filepath.IsAbs(text) || leaves(filepath.Dir(name), text) {
 			text = ""
 		}
 		return &link{name, rel, text}, end
 	}
 	return nil, end
+}
+
+// leaves reports a relative link that passes through the folders above. Those have other
+// names in the new place.
+func leaves(from, text string) bool {
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r < 128 && os.IsPathSeparator(uint8(r)) }) {
+		if from = filepath.Join(from, part); !filepath.IsLocal(from) {
+			return true
+		}
+	}
+	return false
 }
 
 // hold leaves files where they are that a link would no longer find.
@@ -585,12 +603,13 @@ func (m *move) bring(ctx context.Context, meter *fetch.Meter, near bool) error {
 			kept = append(kept, u)
 		}
 		if ok && u.there == nil {
-			missing += u.size
+			_, target := m.paths(u.name)
+			missing += max(0, u.size-sizeIn(working(target))) // An earlier try is used or removed.
 		}
 	}
 	m.units = kept
 	if near {
-		return nil
+		return m.syncTargets()
 	}
 	if err := osfs.NeedSpace(m.to.Path, missing); err != nil {
 		return err
@@ -680,6 +699,18 @@ func (m *move) copy(ctx context.Context, u *unit, meter *fetch.Meter) error {
 	return err
 }
 
+func sizeIn(path string) (total int64) {
+	filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
 func working(target string) string {
 	return filepath.Join(filepath.Dir(target), movingPrefix+filepath.Base(target))
 }
@@ -692,8 +723,9 @@ func rename(ctx context.Context, from, to string) error {
 func (m *move) syncTargets() error {
 	var list []string
 	for _, u := range m.units {
-		_, target := m.paths(u.name)
-		list = append(list, filepath.Dir(target))
+		if _, target := m.paths(u.name); u.brought || u.there != nil || u.waiting {
+			list = append(list, filepath.Dir(target))
+		}
 	}
 	return osfs.SyncFolders(list)
 }
@@ -706,6 +738,9 @@ func (m *move) finish(ctx context.Context) error {
 	if err := m.change(ctx, func(v *settings) error {
 		v.settle() // of a move that ended early
 		v.places[m.kind] = first(m.to, v.places[m.kind], true)
+		if m.kind == Models {
+			delete(v.bundles, m.to.Path)
+		}
 		v.moving[m.kind] = moving{m.from.Path, m.to.Path}
 		return nil
 	}); err != nil {
@@ -844,7 +879,8 @@ func (m *move) rename(ctx context.Context, u *unit, source, target string) (bool
 		return true, nil // It appeared just now.
 	}
 	if !osfs.CrossDevice(err) {
-		return err == nil, err
+		u.brought = err == nil
+		return u.brought, err
 	}
 	if err := osfs.NeedSpace(target, u.size); err != nil {
 		return false, err
@@ -860,7 +896,7 @@ func (m *move) rename(ctx context.Context, u *unit, source, target string) (bool
 
 // swap puts a pack in the place of one that lacks part of it.
 func (m *move) swap(ctx context.Context, from, target string) error {
-	aside := filepath.Join(filepath.Dir(target), movingPrefix+"old-"+filepath.Base(target))
+	aside := filepath.Join(filepath.Dir(target), movingPrefix+oldPrefix+filepath.Base(target))
 	if err := remove(ctx, aside); err != nil {
 		return err
 	}
@@ -906,17 +942,15 @@ func discard(ctx context.Context, folder string) error {
 	return remove(ctx, aside)
 }
 
-// forget stops reading the old folder once nothing is left in it.
-func (m *move) forget(ctx context.Context) error {
-	var folders, rest []string
-	left := false
-	top := real(m.from.Path)
-	err := filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
+// remains looks at what is in the old folder: its folders, unfinished work that nobody
+// needs, and whether anything else is left.
+func (m *move) remains(top string) (folders, rest []string, left bool) {
+	filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			left = true
 			return nil
-		case path != top && (unfinishedWork(d.Name()) || m.kind == Components && packWork(d.Name()) && filepath.Dir(path) == top):
+		case path != top && (m.spare(top, path) || m.kind == Components && packWork(d.Name()) && filepath.Dir(path) == top):
 			rest = append(rest, path)
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -928,9 +962,34 @@ func (m *move) forget(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
+	return folders, rest, left
+}
+
+// spare reports unfinished work. What has a working name is only that while the real
+// thing is there: a rename may have come back after a power cut.
+func (m *move) spare(top, path string) bool {
+	name, isWork := strings.CutPrefix(filepath.Base(path), movingPrefix)
+	if !isWork {
+		return unfinishedWork(filepath.Base(path))
 	}
+	rel, err := filepath.Rel(top, filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	names := []string{name}
+	if old, ok := strings.CutPrefix(name, oldPrefix); ok && m.kind == Components {
+		names = append(names, old)
+	}
+	return slices.ContainsFunc(names, func(name string) bool {
+		source, target := m.paths(filepath.Join(rel, name))
+		return exists(source) || exists(target)
+	})
+}
+
+// forget stops reading the old folder once nothing is left in it.
+func (m *move) forget(ctx context.Context) error {
+	top := real(m.from.Path)
+	_, rest, _ := m.remains(top)
 	if !m.from.online() {
 		return offline(m.from.Path) // It looks empty because its disk is gone.
 	}
@@ -958,8 +1017,13 @@ func (m *move) forget(ctx context.Context) error {
 			return err
 		}
 	}
-	used := false
+	var folders []string
+	left, used := false, false
 	if err := m.change(ctx, func(v *settings) error {
+		folders, _, left = m.remains(top) // Again, for what came meanwhile.
+		if !m.from.online() {
+			return offline(m.from.Path)
+		}
 		v.settle()
 		for sha, path := range v.files {
 			if now, ok := taken[path]; ok {
@@ -976,7 +1040,7 @@ func (m *move) forget(ctx context.Context) error {
 			used = used || slices.ContainsFunc(list, func(p place) bool { return same(p.Path, m.from.Path) })
 		}
 		return nil
-	}); err != nil || used {
+	}); err != nil || used || left {
 		return err
 	}
 	osfs.Remove(filepath.Join(top, markerName))

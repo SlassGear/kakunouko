@@ -148,7 +148,7 @@ const table = {
   'error.platform.unsupported': ['不支持这个系统。', 'This system is not supported.'],
   'error.store.damaged': ['{file} 无法读取。', '{file} cannot be read.'],
   'error.store.newer': ['共用设置由更新版本的 SG 工具写入，请更新这个工具。', 'A newer SG tool wrote the shared settings. Update this one.'],
-  'error.store.busy': ['另一个 SG 工具正在搬移或清理内容，请稍后重试。', 'Another SG tool is moving or deleting content. Try again later.'],
+  'error.store.busy': ['另一个 SG 工具正在下载、搬移或清理内容，请稍后重试。', 'Another SG tool is downloading, moving or deleting content. Try again later.'],
   'error.store.inUse': ['有打开的 SG 工具可能正在使用这些内容，也可能就是这个工具。请关闭后重试，已下载的部分会保留。', 'An open SG tool, perhaps this one, may be using this content. Close it and try again. What was downloaded is kept.'],
   'error.kit.gone': ['下载组件意外退出，请重启应用。', 'The download program ended unexpectedly. Restart the app.'],
   'error.release.invalid': ['更新信息没有通过签名验证。', 'The update information failed its signature check.'],

@@ -84,7 +84,7 @@ func SyncFolders(list []string) error {
 	list = slices.Clone(list)
 	slices.Sort(list)
 	for _, path := range slices.Compact(list) {
-		if err := SyncFolder(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := SyncFolder(path); err != nil {
 			return err
 		}
 	}

@@ -42,7 +42,7 @@ func TestDiskFillsUp(t *testing.T) {
 	s := w.open("one")
 	for _, stage := range []string{"download", "unpack"} {
 		place := filepath.Join(disk, stage)
-		check(t, s.SetLocation(ctx, Components, place, false))
+		check(t, s.SetLocation(ctx, Components, place, false, nil))
 		err := s.Install(ctx, "all", InstallOptions{Progress: fill(stage)})
 		key(t, err, "disk.full")
 		if got := states(t, s); got[0] == Ready || got[0] == Damaged {
@@ -53,7 +53,7 @@ func TestDiskFillsUp(t *testing.T) {
 		check(t, os.RemoveAll(place))
 	}
 
-	check(t, s.SetLocation(ctx, Components, filepath.Join(w.home, "packs"), false))
+	check(t, s.SetLocation(ctx, Components, filepath.Join(w.home, "packs"), false, nil))
 	w.install(s, InstallOptions{})
 	to := filepath.Join(disk, "moved")
 	key(t, s.MoveLocation(ctx, Components, to, MoveOptions{Progress: fill("copy")}), "disk.full")

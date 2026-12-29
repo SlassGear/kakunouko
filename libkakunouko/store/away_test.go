@@ -95,7 +95,7 @@ func TestABundleThatIsGoneAffectsOnlyItsModels(t *testing.T) {
 			t.Errorf("finding = %+v", f)
 		}
 	}
-	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), false)) // Without it.
+	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), false, nil)) // Without it.
 	w.install(s, InstallOptions{})
 }
 
@@ -168,8 +168,8 @@ func TestAModelFolderThatIsOnlyRead(t *testing.T) {
 	check(t, os.WriteFile(filepath.Join(folder, "sub", "m.bin"), weights, 0o644))
 	check(t, os.Chmod(folder, 0o555))
 	defer os.Chmod(folder, 0o755)
-	check(t, s.ReadLocation(ctx, Models, folder))
-	check(t, s.ReadLocation(ctx, Models, folder))
+	check(t, s.ReadLocation(ctx, Models, folder, nil))
+	check(t, s.ReadLocation(ctx, Models, folder, nil))
 	w.install(s, InstallOptions{})
 	if _, model := w.ready(s); !inside(folder, model) {
 		t.Errorf("model = %s", model)
@@ -179,8 +179,8 @@ func TestAModelFolderThatIsOnlyRead(t *testing.T) {
 	if len(all[Models]) != 2 || all[Models][0].Path != filepath.Join(w.home, "models") || all[Models][1].Path != folder {
 		t.Errorf("locations = %+v", all[Models])
 	}
-	key(t, s.ReadLocation(ctx, Models, filepath.Join(w.home, "none")), "location.offline")
-	if err := s.ReadLocation(ctx, Components, folder); err == nil {
+	key(t, s.ReadLocation(ctx, Models, filepath.Join(w.home, "none"), nil), "location.offline")
+	if err := s.ReadLocation(ctx, Components, folder, nil); err == nil {
 		t.Error("packs are not looked for in folders of others")
 	}
 }

@@ -59,6 +59,9 @@ func renameNew(from, to string) error {
 	return nil
 }
 
+// SyncsFolders: the system has a call for it.
+const SyncsFolders = true
+
 func syncFolder(path string) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrPermission) {

@@ -91,6 +91,19 @@ func TestMoveAndMounts(t *testing.T) {
 			holds(t, filepath.Join(m.to, "loras", name), "a")
 		}
 	})
+	t.Run("going on with a copy on a small disk", func(t *testing.T) {
+		m := newMoved(t, Models)
+		s := m.opened(t)
+		defer s.Close()
+		large := random(9, 20<<20)
+		check(t, os.WriteFile(filepath.Join(m.from, "large.bin"), large, 0o644))
+		check(t, os.MkdirAll(m.to, 0o755))
+		check(t, unix.Mount("tmpfs", m.to, "tmpfs", 0, "size=100m"))
+		defer unix.Unmount(m.to, unix.MNT_DETACH)
+		check(t, os.WriteFile(filepath.Join(m.to, ".moving-large.bin"), large, 0o644))
+		check(t, s.MoveLocation(ctx, Models, m.to, own))
+		m.found(t)
+	})
 	t.Run("letter case", func(t *testing.T) {
 		m := newMoved(t, Models)
 		disk := t.TempDir()

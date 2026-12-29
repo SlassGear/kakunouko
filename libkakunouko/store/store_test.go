@@ -357,8 +357,8 @@ func TestDisconnectedDisk(t *testing.T) {
 	w := newWorld(t)
 	s := w.open("one")
 	disk := filepath.Join(w.home, "disk")
-	check(t, s.SetLocation(ctx, Models, disk, false))
-	check(t, s.SetLocation(ctx, Components, filepath.Join(disk, "packs"), false))
+	check(t, s.SetLocation(ctx, Models, disk, false, nil))
+	check(t, s.SetLocation(ctx, Components, filepath.Join(disk, "packs"), false, nil))
 	w.install(s, InstallOptions{})
 	served := w.served.Load()
 	check(t, os.Rename(disk, disk+"-away"))
@@ -382,7 +382,7 @@ func TestSecondFolderKeepsTheFirst(t *testing.T) {
 	w.install(s, InstallOptions{})
 	_, model := w.ready(s)
 	big := filepath.Join(w.home, "big")
-	check(t, s.SetLocation(ctx, Models, big, true))
+	check(t, s.SetLocation(ctx, Models, big, true, nil))
 	if _, now := w.ready(s); now != model {
 		t.Errorf("model = %s", now)
 	}
@@ -395,7 +395,7 @@ func TestSecondFolderKeepsTheFirst(t *testing.T) {
 	if _, now := w.ready(s); now != filepath.Join(big, "sub", "m.bin") {
 		t.Errorf("new download went to %s", now)
 	}
-	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "third"), false))
+	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "third"), false, nil))
 	if got := states(t, s); got[1] != Missing {
 		t.Errorf("state = %v", got[1])
 	}
@@ -453,7 +453,7 @@ func TestMove(t *testing.T) {
 			t.Error("something was downloaded again")
 		}
 		// The same again, this time with everything.
-		check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), true))
+		check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), true, nil))
 		check(t, s.MoveLocation(ctx, Models, filepath.Join(w.home, "last"), MoveOptions{Own: true}))
 		if got, _ := os.ReadFile(filepath.Join(w.home, "last", "theirs.bin")); string(got) != "mine" {
 			t.Error("the file of the user did not come along")
@@ -529,7 +529,7 @@ func TestNewerAndUnknownSettings(t *testing.T) {
 	fields["later"] = "keep"
 	data, _ = json.Marshal(fields)
 	check(t, os.WriteFile(file, data, 0o644))
-	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "m"), true))
+	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "m"), true, nil))
 	if data, _ = os.ReadFile(file); !strings.Contains(string(data), `"later"`) {
 		t.Error("a field of a newer version was dropped")
 	}

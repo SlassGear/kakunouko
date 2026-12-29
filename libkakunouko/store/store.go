@@ -376,12 +376,24 @@ func (v *view) model(c lock.Component) (State, string) {
 // away returns what is not connected and may hold a component, "" for nothing.
 func (v *view) away(c lock.Component) string {
 	for i, p := range v.places[kindOf(c)] {
-		if p.online() {
+		if c.Kind == lock.Pack {
+			if !p.online() {
+				return p.Path
+			}
 			continue
 		}
-		// Models that were used in an additional folder are on record, so the others are not
-		// held up by it. The first one has to be there for anything new.
-		if c.Kind == lock.Pack || i == 0 || v.verified[downloadPath(p.Path, c, c.Files[0])].SHA256 == c.Files[0].SHA256 {
+		used := v.verified[downloadPath(p.Path, c, c.Files[0])].SHA256 == c.Files[0].SHA256
+		if p.online() {
+			// Without a marker, an empty mount point looks like the folder itself.
+			if used && p.ID == "" && !p.untouched && empty(p.Path) {
+				return p.Path
+			}
+			continue
+		}
+		// It may hold models that nobody checked yet. Only of a bundle is it known what was
+		// in it, so nothing else has to wait for that.
+		content, bundle := v.bundles[p.Path]
+		if i == 0 || !bundle || used || slices.Contains(content, c.Path) {
 			return p.Path
 		}
 	}
@@ -391,6 +403,11 @@ func (v *view) away(c lock.Component) string {
 		}
 	}
 	return ""
+}
+
+func empty(folder string) bool {
+	entries, err := os.ReadDir(folder)
+	return err == nil && len(entries) == 0
 }
 
 // absent tells a file on a disk that is not connected from one that was deleted: then its

@@ -86,7 +86,7 @@ const table = {
   'error.tool.updating': ['正在更新，完成后会自动打开。', 'It is being updated and opens afterwards.'],
   'error.tool.lockMissing': ['没有找到这个工具的内容清单。请先打开它一次。', 'The list of what this tool needs was not found. Open the tool once.'],
   'error.lock.invalid': ['读不懂这个工具的内容清单，格纳库可能需要更新。', 'The list of what this tool needs cannot be read. Kakunouko may need an update.'],
-  'error.store.busy': ['另一个 SG 工具正在搬移或清理内容，请稍后重试。', 'Another SG tool is moving or deleting content. Try again later.'],
+  'error.store.busy': ['另一个 SG 工具正在下载、搬移或清理内容，请稍后重试。', 'Another SG tool is downloading, moving or deleting content. Try again later.'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type Key = keyof typeof table;

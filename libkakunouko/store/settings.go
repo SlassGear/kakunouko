@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
+	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
 	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
 )
 
@@ -62,6 +63,8 @@ type settings struct {
 	adopted map[string]string // folder name of a pack: older install used in its place
 	mirrors Mirrors
 	moving  map[string]moving // by kind; also after one that was ended early
+	// bundles are places that were imported as they are, with the models that were in them.
+	bundles map[string][]string
 }
 
 // moving is a move whose files may be in either folder.
@@ -126,7 +129,7 @@ func (s *Store) settings() (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &settings{places: map[string][]place{}, files: map[string]string{}, adopted: map[string]string{}, moving: map[string]moving{}}
+	out := &settings{places: map[string][]place{}, files: map[string]string{}, adopted: map[string]string{}, moving: map[string]moving{}, bundles: map[string][]string{}}
 	read := func(name string, into any) {
 		if raw, ok := fields[name]; ok && err == nil {
 			if e := json.Unmarshal(raw, into); e != nil {
@@ -138,6 +141,7 @@ func (s *Store) settings() (*settings, error) {
 	read("adopted", &out.adopted)
 	read("mirrors", &out.mirrors)
 	read("moving", &out.moving)
+	read("bundles", &out.bundles)
 	for _, kind := range kinds {
 		var list []place
 		read(kind, &list)
@@ -188,6 +192,14 @@ func (s *Store) change(ctx context.Context, edit func(*settings) error) error {
 	put("mirrors", value.mirrors)
 	if delete(fields, "moving"); len(value.moving) > 0 {
 		put("moving", value.moving)
+	}
+	for path := range value.bundles {
+		if !slices.ContainsFunc(value.places[Models], func(p place) bool { return p.Path == path }) {
+			delete(value.bundles, path)
+		}
+	}
+	if delete(fields, "bundles"); len(value.bundles) > 0 {
+		put("bundles", value.bundles)
 	}
 	for _, kind := range kinds {
 		list := slices.DeleteFunc(slices.Clone(value.places[kind]), func(p place) bool { return p.untouched })
@@ -244,23 +256,32 @@ func (s *Store) receiving(ctx context.Context, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	first := value.places[kind][0]
-	if !first.untouched {
-		if !first.online() {
-			return "", offline(first.Path)
-		}
-		return first.Path, nil
+	if !value.places[kind][0].untouched {
+		return value.receives(kind)
 	}
-	p, err := prepare(ctx, first.Path)
-	if err != nil {
-		return "", err
-	}
-	return p.Path, s.change(ctx, func(v *settings) error {
+	// Prepared while no other tool changes the settings: two first users would each leave
+	// a marker of their own.
+	var folder string
+	err = s.change(ctx, func(v *settings) (err error) {
 		if v.places[kind][0].untouched {
+			p, err := prepare(ctx, v.places[kind][0].Path)
+			if err != nil {
+				return err
+			}
 			v.places[kind] = []place{p}
 		}
-		return nil
+		folder, err = v.receives(kind)
+		return err
 	})
+	return folder, err
+}
+
+func (v *settings) receives(kind string) (string, error) {
+	first := v.places[kind][0]
+	if !first.online() {
+		return "", offline(first.Path)
+	}
+	return first.Path, nil
 }
 
 func offline(folder string) error {
@@ -318,29 +339,72 @@ func (s *Store) checkFolder(kind, folder string) (string, error) {
 
 // SetLocation sends new content to folder. With keep, the folders used so far are still
 // read; without it only folder is used.
-func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool) error {
+func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool, progress func(fetch.Progress)) error {
 	folder, err := s.checkFolder(kind, folder)
 	if err != nil {
 		return err
 	}
-	layout, err := s.arrange(ctx, nil)
+	value, err := s.settings()
+	if err != nil {
+		return err
+	}
+	if err := value.known(folder); err != nil {
+		return err
+	}
+	if list := value.places[kind]; list[0].Path == folder && !list[0].untouched && list[0].ID != "" && (keep || len(list) == 1) {
+		_, err := prepare(ctx, folder) // Tools set theirs at every start.
+		return err
+	}
+	// Whoever downloads needs the folders used so far, so only taking one away waits.
+	layout, err := s.soon(ctx, !keep, progress)
 	if err != nil {
 		return err
 	}
 	defer layout.Release()
-	p, err := prepare(ctx, folder)
-	if err != nil {
-		return err
-	}
 	return s.change(ctx, func(v *settings) error {
+		if err := v.known(folder); err != nil {
+			return err
+		}
+		p, err := prepare(ctx, folder)
+		if err != nil {
+			return err
+		}
 		v.places[kind] = first(p, v.places[kind], keep)
+		if kind == Models {
+			delete(v.bundles, folder) // From now on it gets more.
+		}
 		return nil
 	})
 }
 
+// known refuses a folder of ours whose disk is not connected: what is there now is an
+// empty mount point on another disk.
+func (v *settings) known(folder string) error {
+	for _, list := range v.places {
+		for _, p := range list {
+			if p.ID != "" && inside(p.Path, folder) && !p.online() {
+				return offline(p.Path)
+			}
+		}
+	}
+	return nil
+}
+
+// soon locks the folders for a change that takes a moment, which nobody expects to wait
+// for a download or a move of another tool.
+func (s *Store) soon(ctx context.Context, exclusive bool, progress func(fetch.Progress)) (*osfs.Lock, error) {
+	short, cancel := context.WithTimeout(ctx, useWait)
+	defer cancel()
+	l, err := s.lock(short, "layout", exclusive, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, fault.New("store.busy", nil, "another SlassGear tool is downloading, moving or removing files")
+	}
+	return l, err
+}
+
 // ReadLocation also looks for models in folder, which may be read-only. New ones go where
 // they went.
-func (s *Store) ReadLocation(ctx context.Context, kind, folder string) error {
+func (s *Store) ReadLocation(ctx context.Context, kind, folder string, progress func(fetch.Progress)) error {
 	folder, err := s.checkFolder(kind, folder)
 	if err != nil {
 		return err
@@ -351,18 +415,28 @@ func (s *Store) ReadLocation(ctx context.Context, kind, folder string) error {
 	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
 		return offline(folder)
 	}
-	layout, err := s.arrange(ctx, nil)
+	layout, err := s.soon(ctx, false, progress)
 	if err != nil {
 		return err
 	}
 	defer layout.Release()
-	return s.alsoRead(ctx, folder)
+	return s.alsoRead(ctx, folder, nil)
 }
 
-// alsoRead adds a model folder behind the others.
-func (s *Store) alsoRead(ctx context.Context, folder string) error {
+// alsoRead adds a model folder behind the others. bundle lists what is in it when it is an
+// imported one, and is nil for a folder that may hold anything.
+func (s *Store) alsoRead(ctx context.Context, folder string, bundle []string) error {
 	return s.change(ctx, func(v *settings) error {
-		if slices.ContainsFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }) {
+		if err := v.known(folder); err != nil {
+			return err
+		}
+		if n := slices.IndexFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }); n >= 0 {
+			path := v.places[Models][n].Path
+			if _, ok := v.bundles[path]; ok && bundle != nil {
+				v.bundles[path] = bundle
+			} else {
+				delete(v.bundles, path)
+			}
 			return nil
 		}
 		for i := range v.places[Models] {
@@ -382,6 +456,9 @@ func (s *Store) alsoRead(ctx context.Context, folder string) error {
 			v.places[Models][0] = first
 		}
 		v.places[Models] = append(v.places[Models], p)
+		if bundle != nil {
+			v.bundles[p.Path] = bundle
+		}
 		return nil
 	})
 }
