@@ -30,13 +30,14 @@ run(at('kakunouko-release' + exe), ['sign', at('payload.json'), at('site/latest.
 const requests = [];
 const server = createServer((request, response) => {
   const file = at('site', path.basename(request.url));
+  if (request.url.startsWith('/changed/')) return response.end(readFileSync(file).reverse()); // The size is right.
   requests.push(path.basename(request.url));
   if (!existsSync(file)) return response.writeHead(404).end();
   response.end(readFileSync(file));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 writeFileSync(at('test.json'), JSON.stringify({ log: at('log.txt'), program: at('kakunouko' + exe), lock: path.join(root, 'examples/rift-frame.components.json'),
-  site: `http://127.0.0.1:${server.address().port}/`, keys: { main: key }, installed: at('Tool.AppImage') }));
+  site: `http://127.0.0.1:${server.address().port}/`, keys: { main: key }, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
 
 const electron = createRequire(import.meta.url)('electron');
 const child = spawn(electron, [path.join(here, 'managed/main.cjs'), ...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=x11'] : [])],
@@ -48,7 +49,13 @@ server.close();
 const log = readFileSync(at('log.txt'), 'utf8');
 console.log(log);
 assert.equal(code, 0);
-assert.equal(log, `checking
+assert.equal(log, `-- a server that sends something else
+checking
+available
+failed update.failed
+No update is ready
+-- update and go back
+checking
 available
 ready
 installing
@@ -66,7 +73,35 @@ ready
 installing
 idle
 now 1.0.0 tool 1.0.0
+-- the kept installer is changed after it was checked
+checking
+available
+ready
+installing
+failed update.damaged
+now 1.0.0 tool 1.0.0
+checking
+available
+ready
+installing
+idle
+now 1.1.0 tool 1.1.0
+-- the list of kept installers is changed too
+checking
+latest
+ready
+installing
+idle
+now 1.0.0 tool 1.0.0
+-- the tool updates itself while it is waited for
+checking
+available
+ready
+waiting
+checking
+latest
+now 1.2.0 tool 1.2.0
 `);
-assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again');
+assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again, and after a change the copy that was checked');
 assert.ok(!existsSync(at('home/apps')) || readdirSync(at('home/apps')).length === 0, 'a visitor does not register');
 rmSync(temp, { recursive: true, force: true });

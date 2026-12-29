@@ -123,6 +123,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
   }
 
   async function fetch(item) {
+    const from = current();
     const dir = await folder();
     stop = new CancellationToken();
     const token = stop;
@@ -146,7 +147,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
         await updater.checkForUpdates();
         const [downloaded] = await updater.downloadUpdate(token);
         await keep(dir, { version: item.version, file: item.file }, downloaded);
-        ready = { updater, version: item.version, file };
+        ready = { updater, version: item.version, from, sha512: item.file.sha512, file: managed ? file : downloaded };
         return set({ state: 'ready', version: item.version });
       } catch (error) {
         last = error;
@@ -207,14 +208,24 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
         await new Promise(resolve => setTimeout(resolve, 1000));
         if (state.state !== 'waiting') return; // cancelled
       }
+      if (current() !== ready.from) { // The tool was updated in another way meanwhile.
+        ready = null;
+        await this.check();
+        return;
+      }
       set({ state: 'installing', version: ready.version });
+      // The folder is shared and time has passed. After a failure, trying again starts with a check.
+      const { file, sha512: wanted } = ready;
+      if (await sha512(file).catch(() => '') !== wanted) {
+        ready = null;
+        fail(Object.assign(new Error(`${file} was changed after it was checked`), { key: 'update.damaged' }));
+        return;
+      }
       await shutdown();
-      if (managed) {
-        // This app goes on. After a failure, trying again starts with a check.
-        const { file } = ready;
+      if (managed) { // This app goes on.
         ready = null;
         try {
-          await managed.install(file);
+          await managed.install(file, wanted);
         } catch (error) {
           fail(error);
           return;
@@ -239,7 +250,8 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       if (!wanted) throw new Error('There is no version to go back to');
       ready = null;
       const older = (await kept(await folder())).find(row => row.version === wanted.version);
-      return start(older ?? previous);
+      // The signed record says what the file must be; our own list only where the record is silent.
+      return start(previous?.version === wanted.version ? previous : older);
     },
   };
 }

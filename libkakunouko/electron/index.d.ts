@@ -47,8 +47,11 @@ export interface UpdaterOptions {
     version(): string;
     /** How that tool is installed, like `installTarget()`. */
     target: string;
-    /** Puts the checked installer to work. This app goes on running. */
-    install(file: string): Promise<void>;
+    /**
+     * Puts the checked installer to work. This app goes on running. `sha512` (base64) is what
+     * `file` must be; a copy should be compared with it before it takes the tool's place.
+     */
+    install(file: string, sha512: string): Promise<void>;
   };
 }
 
@@ -61,6 +64,7 @@ export interface Updater {
   download(): Promise<UpdateState>;
   /** Ends the download or the wait for a quiet moment. */
   cancel(): void;
+  /** Installs nothing and checks again when the version changed since the download. */
   installAndRestart(): Promise<void>;
   previous(): Promise<{ version: string } | null>;
   /** Gets the previous version ready; installAndRestart() then goes back to it. */

@@ -1,6 +1,7 @@
 // A launcher that updates another tool and takes it back. test/managed.mjs drives it.
 const { app } = require('electron');
-const { appendFileSync, copyFileSync, readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { appendFileSync, copyFileSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { Kit, createUpdater } = require('../../index.cjs');
 
@@ -14,18 +15,30 @@ app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   // As a visitor, so what the tool said about itself stays as it is.
   const kit = await Kit.open({ program: test.program, lock: test.lock, version: '' });
-  let version = '1.0.0', refuse = true;
-  const updater = createUpdater({ kit, channel: 'site', releaseUrls: [test.site + 'latest.json'], keys: test.keys, downloadBases: [test.site],
-    busy: async () => null, shutdown: async () => {},
+  let version = '1.0.0', refuse = true, busy = async () => null;
+  const create = base => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + 'latest.json'], keys: test.keys, downloadBases: [base],
+    busy: () => busy(), shutdown: async () => {},
     managed: {
       version: () => version, target: 'linux-x64-appimage',
-      install: async file => {
+      install: async (file, sha512) => {
+        if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what was signed');
         if (refuse) throw Object.assign(new Error('refused'), { key: 'file.denied' });
         copyFileSync(file, test.installed);
         version = /-([\d.]+)\.AppImage$/.exec(path.basename(file))[1];
       },
     } });
-  updater.onChange(s => { if (s.state !== 'downloading') say(s.state + (s.key ? ` ${s.key}` : '')); });
+  const listen = u => u.onChange(s => { if (s.state !== 'downloading') say(s.state + (s.key ? ` ${s.key}` : '')); });
+
+  say('-- a server that sends something else');
+  const other = create(test.site + 'changed/');
+  listen(other);
+  await other.check();
+  await other.download();
+  await other.installAndRestart().catch(error => say(error.message));
+
+  say('-- update and go back');
+  const updater = create(test.site);
+  listen(updater);
   const update = async () => { await updater.check(); await updater.download(); await updater.installAndRestart(); };
   await update();
   refuse = false;
@@ -34,6 +47,34 @@ app.whenReady().then(async () => {
   await updater.check();
   say(`previous ${(await updater.previous()).version}`);
   await updater.prepareGoBack();
+  await updater.installAndRestart();
+  say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the kept installer is changed after it was checked');
+  await updater.check();
+  await updater.download();
+  writeFileSync(path.join(test.kept, 'Tool-1.1.0.AppImage'), 'evil 1.1.0');
+  await updater.installAndRestart();
+  say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+  await update();
+  say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the list of kept installers is changed too');
+  const list = path.join(test.kept, 'installers.json'), rows = JSON.parse(readFileSync(list, 'utf8'));
+  writeFileSync(path.join(test.kept, 'Tool-1.0.0.AppImage'), 'evil 1.0.0');
+  const row = rows.find(r => r.version === '1.0.0');
+  row.file.sha512 = createHash('sha512').update('evil 1.0.0').digest('base64');
+  writeFileSync(list, JSON.stringify(rows));
+  await updater.check();
+  await updater.prepareGoBack();
+  await updater.installAndRestart();
+  say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
+
+  say('-- the tool updates itself while it is waited for');
+  await updater.check();
+  await updater.download();
+  writeFileSync(test.installed, 'tool 1.2.0');
+  busy = async () => { if (version === '1.2.0') return null; version = '1.2.0'; return 'running'; };
   await updater.installAndRestart();
   say(`now ${version} ${readFileSync(test.installed, 'utf8')}`);
   await kit.close();
