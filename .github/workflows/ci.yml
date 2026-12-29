@@ -72,10 +72,12 @@ jobs:
           cache: npm
           cache-dependency-path: libkakunouko/*/package-lock.json
       - run: ./scripts/pack.sh 0.0.1
-      - run: npx playwright install --with-deps chromium-headless-shell
+      - name: Settings page
         working-directory: libkakunouko/react
-      - run: npm test
-        working-directory: libkakunouko/react
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium-headless-shell
+          npm test
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
