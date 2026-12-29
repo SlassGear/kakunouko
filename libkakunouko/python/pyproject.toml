@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "libkakunouko"
+version = "0.0.1"
+description = "Client for the kakunouko program that SlassGear desktop tools ship"
+requires-python = ">=3.10"
+license = "FSL-1.1-MIT"
+
+[tool.setuptools]
+packages = ["libkakunouko"]

@@ -2,7 +2,7 @@
 
 SlassGear 桌面工具共用的下载、组件和更新。
 
-> **尚未可用。** 目前只有组件清单解析、更新记录验签和 `kakunouko lock check`，还不能下载或安装。
+> **尚未可用于正式版本。** 下载、安装、修复、收编和改位置已可用；离线包、体检、清理和应用更新还没有做。没有发布任何版本。
 
 - `kakunouko`：命令行程序，随各工具分发。
 - `libkakunouko`：供工具集成的核心。工具只需要它，不需要启动器。
@@ -10,8 +10,12 @@ SlassGear 桌面工具共用的下载、组件和更新。
 
 ```
 go build ./cmd/kakunouko
-./kakunouko lock check examples/rift-frame.components.json
+./kakunouko --lock components.json status
+./kakunouko --lock components.json install
+./kakunouko --lock components.json locations move models /mnt/big/models
 ```
+
+不带参数运行会列出全部命令，都支持 `--json`。
 
 ## 两份文件
 
@@ -35,7 +39,55 @@ go build ./cmd/kakunouko
 - `features`：界面上的一项功能需要哪些组件。
 - 不认识的字段直接报错。
 
-运行包装在共用目录 `components/<id>-<内容摘要>/`（Windows 为 `%LOCALAPPDATA%\SlassGear`，Linux 为 `~/.local/share/slassgear`）。摘要只由文件内容算出，所以两个工具锁定相同内容时共用一份，应用升级而内容没变时不用重下。安装后只读。
+- `unpacked_size`：可选，解压后的大小，用于检查空间；不写时按压缩包的两倍估计。
+
+目录名里的摘要只由文件内容算出，所以两个工具锁定相同内容时共用一份，应用升级而内容没变时不用重下。运行包安装后不能改写。
+
+## 共用目录
+
+固定位置是 Windows 的 `%LOCALAPPDATA%\SlassGear` 和 Linux 的 `~/.local/share/slassgear`（可用 `SLASSGEAR_HOME` 换掉），只放很小的文件：
+
+| 文件 | 内容 |
+|---|---|
+| `settings.json` | 各类位置、用户指定的模型文件、收编的旧安装、自定义镜像 |
+| `verified.json` | 校验过的模型：大小、修改时间、SHA-256、是否由 kakunouko 安装 |
+| `apps/<工具>.json` | 每个工具当前和上一版本用到的组件 |
+| `locks/` | 进程间的锁，进程结束即释放 |
+
+占空间的内容可以放到别处：`models`（默认 `~/Models/shared`）、`components`、`updates`（默认都在固定位置下）。
+
+- 每一类可以有多个文件夹。第一个接收新内容，其余只读取。
+- 文件夹里的 `.slassgear-folder.json` 用来认出它。磁盘没有连接时报 `location.offline`，不会重新下载。
+- 搬移先复制并校验，等其他工具都退出后才切换并删除原件。用户自己放入的模型默认留在原处。
+- 下载的临时文件（`.part`）和解压目录都在目标文件夹所在的磁盘。
+- 不同版本的工具会同时使用这些文件，所以格式只能增加字段，不能改动已有的。
+
+## 集成
+
+工具启动 `kakunouko serve`，在标准输入输出上逐行收发 JSON。没有端口；标准输入关闭后它停止任务并退出。Python 用 `libkakunouko/python`。
+
+```
+→ {"id":1,"method":"hello","params":{"protocol":1,"lock":"/…/components.json","version":"0.15.0"}}
+← {"id":1,"result":{"protocol":1,"app":"rift-frame","platform":"linux-x64","version":"…"}}
+→ {"id":2,"method":"install","params":{"feature":"h3-comfyui"}}
+← {"id":2,"progress":{"stage":"download","component":"…","bytes_done":1,"bytes_total":9,"rate":1}}
+← {"id":2,"result":{}}
+```
+
+| 方法 | 参数 |
+|---|---|
+| `status` | `feature` |
+| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入的损坏模型 |
+| `path` | `component` |
+| `adopt` | `component`、`folder`：原地沿用旧安装 |
+| `model.choose` | `component`、`path`：使用已有文件，空值取消 |
+| `locations.get` | |
+| `locations.set` | `kind`、`path`、`keep`（默认保留原来的文件夹） |
+| `locations.move` | `kind`、`path`、`own`（连同用户放入的模型） |
+| `mirrors.get`、`mirrors.set` | `models`、`packs`：设置后只用这个地址 |
+| `cancel` | `id` |
+
+错误的 `key` 是稳定的，由工具翻译；`cancelled` 表示被取消。
 
 ## 更新记录
 

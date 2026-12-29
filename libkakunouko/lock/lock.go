@@ -94,6 +94,8 @@ type Component struct {
 	Format   string    `json:"format,omitempty"` // pack: archive format of the joined files
 	Checks   []string  `json:"checks,omitempty"` // pack: files that must exist after unpacking
 	Adopt    []Receipt `json:"adopt,omitempty"`
+	// pack: bytes on disk after unpacking, for the check of free space
+	UnpackedSize int64 `json:"unpacked_size,omitempty"`
 }
 
 func (c Component) Size() (total int64) {
@@ -239,7 +241,7 @@ func parseComponent(v any, where string) (c Component, err error) {
 	case Model:
 		required = append(required, "path")
 	case Pack:
-		required, optional = append(required, "format", "checks"), []string{"adopt"}
+		required, optional = append(required, "format", "checks"), []string{"adopt", "unpacked_size"}
 	default:
 		return c, fmt.Errorf("%s: kind must be model or pack", where)
 	}
@@ -287,6 +289,12 @@ func parseComponent(v any, where string) (c Component, err error) {
 	}
 	if c.Checks, err = each(o["checks"], where+".checks", relative); err != nil {
 		return c, err
+	}
+	if size, given := o["unpacked_size"]; given {
+		var ok bool
+		if c.UnpackedSize, ok = strictjson.Positive(size); !ok {
+			return c, fmt.Errorf("%s.unpacked_size: expected a positive whole number", where)
+		}
 	}
 	if _, ok := o["adopt"]; ok {
 		c.Adopt, err = each(o["adopt"], where+".adopt", parseReceipt)

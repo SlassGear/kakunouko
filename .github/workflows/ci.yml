@@ -27,7 +27,10 @@ jobs:
       - run: go vet ./...
       - name: Tests
         if: runner.os == 'Linux'
-        run: go test -race ./...
+        run: |
+          mkdir "$RUNNER_TEMP/small"
+          sudo mount -t tmpfs -o size=80m,mode=777 none "$RUNNER_TEMP/small"
+          SMALL_DISK="$RUNNER_TEMP/small" go test -race ./...
       # The race detector needs cgo on Windows.
       - name: Tests (Windows)
         if: runner.os == 'Windows'
@@ -37,3 +40,79 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go build -trimpath -o "$RUNNER_TEMP/" ./cmd/...
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python client
+        run: python -m unittest discover -s libkakunouko/python/tests
+
+  # What an unsigned program meets on a user's computer. SmartScreen is not covered: it
+  # judges downloads in a desktop session.
+  defender:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Turn Microsoft Defender on
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples
+          # The runner image leaves whole drives out of scanning.
+          $p = Get-MpPreference
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
+          if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess }
+          if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension }
+          # The service restarts after the changes above and refuses calls for a while.
+          for ($i = 1; ; $i++) {
+            try { Update-MpSignature; break } catch { if ($i -eq 10) { throw }; Write-Host $_; Start-Sleep 10 }
+          }
+          for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 2 }
+          $s = Get-MpComputerStatus
+          $s | Format-List AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureVersion
+          if (-not $s.RealTimeProtectionEnabled) { throw 'Real-time protection is off' }
+          # The standard test file must be caught, or a pass below would mean nothing.
+          $f = Join-Path $env:RUNNER_TEMP 'eicar.com'
+          $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          try { [IO.File]::WriteAllText($f, $text); Start-Sleep 5; Get-Content $f -ErrorAction Stop | Out-Null; $seen = $true } catch { $seen = $false }
+          if ($seen) { throw 'Defender did not react to the test file' }
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags '-s -w' -o "$RUNNER_TEMP/kakunouko.exe" ./cmd/kakunouko
+      - name: Scan the program
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'kakunouko.exe'
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe -DisableRemediation
+          if ($LASTEXITCODE -ne 0) { throw "Defender reported the program ($LASTEXITCODE)" }
+      - name: Download, install and move with it
+        shell: bash
+        run: |
+          export KAKUNOUKO="$RUNNER_TEMP/kakunouko.exe"
+          python -m unittest discover -s libkakunouko/python/tests
+          export SLASSGEAR_HOME="$RUNNER_TEMP/home"
+          python - <<'PY' > "$RUNNER_TEMP/lock.json"
+          import json
+          lock = json.load(open('examples/rift-frame.components.json'))
+          lock['components'] = [c for c in lock['components'] if c['id'] == 'ffmpeg-lgpl']
+          lock['features'] = [{'id': 'tools', 'components': ['ffmpeg-lgpl']}]
+          print(json.dumps(lock))
+          PY
+          "$KAKUNOUKO" --lock "$RUNNER_TEMP/lock.json" install 2>/dev/null
+          "$KAKUNOUKO" --lock "$RUNNER_TEMP/lock.json" locations move components "$RUNNER_TEMP/moved" 2>/dev/null
+          "$KAKUNOUKO" --lock "$RUNNER_TEMP/lock.json" repair 2>/dev/null
+          "$("$KAKUNOUKO" --lock "$RUNNER_TEMP/lock.json" path ffmpeg-lgpl)/bin/ffmpeg.exe" -version | head -1
+      - name: Nothing else was reported
+        shell: pwsh
+        run: |
+          $found = Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -notmatch 'eicar' }
+          $found | Format-List
+          if ($found) { throw 'Defender reported something' }
