@@ -3,6 +3,7 @@ const test = require('node:test');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { Sessions } = require('../lib/sessions.cjs');
 const { Tasks } = require('../lib/tasks.cjs');
+const { Updates } = require('../lib/updates.cjs');
 
 const failure = key => Object.assign(new Error(key), { key });
 const later = () => { let end; const promise = new Promise(resolve => { end = resolve; }); return { promise, end }; };
@@ -100,4 +101,70 @@ test('a running task is stopped, and the list stays short', async () => {
   await assert.rejects(running, { key: 'cancelled' });
   tasks.clear();
   assert.deepEqual(tasks.toJSON(), []);
+});
+
+test('a held session stays, and whoever needs the folders waits for it', async () => {
+  const { log, sessions } = kits(10);
+  const work = later();
+  const held = sessions.hold('a', async () => { await work.promise; return sessions.call('a', () => 'inside'); });
+  await sleep(60);
+  assert.deepEqual(log, ['open a']);
+  let moved = false;
+  const moving = sessions.alone('b', async () => { moved = true; });
+  await sleep(20);
+  assert.equal(moved, false);
+  work.end();
+  assert.equal(await held, 'inside'); // Its own calls pass the gate.
+  await moving;
+  assert.deepEqual(log, ['open a', 'close a']);
+});
+
+test('renewing lets calls in progress finish', async () => {
+  const { log, sessions } = kits(10_000);
+  const work = later();
+  const busy = sessions.call('a', async () => { await work.promise; log.push('answer'); });
+  const renewed = sessions.renew('a');
+  await sessions.call('a', () => log.push('next')); // Already with the new list.
+  const alone = sessions.alone('b', async () => log.push('alone'));
+  await sleep(20);
+  assert.ok(!log.includes('alone'));
+  work.end();
+  await Promise.all([busy, renewed, alone]);
+  assert.deepEqual(log.filter(x => x !== 'close a'), ['open a', 'open a', 'next', 'answer', 'alone']);
+  assert.ok(log.indexOf('answer') < log.lastIndexOf('close a'));
+});
+
+/** Updates around a kit's updater that only notes what it is asked. */
+function updates(own) {
+  const tasks = new Tasks(), options = {}, holds = [];
+  const it = new Updates({
+    tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, shutdown: async () => {} },
+    hold: async (app, action) => { holds.push(`hold ${app}`); try { return await action(); } finally { holds.push(`free ${app}`); } },
+    createUpdater: o => {
+      options[o.kit.info.app] = o;
+      return { state: { state: 'ready' }, notices: [], onChange: () => () => {}, cancel() {}, download: async () => { holds.push('download'); return { state: 'ready' }; }, previous: async () => null };
+    },
+  });
+  return { it, tasks, options, holds };
+}
+
+test('the launcher waits for the updates of other tools before it restarts', async () => {
+  const { it, tasks, options } = updates('launcher');
+  await it.get('launcher');
+  assert.equal(await options.launcher.busy(), null);
+  const work = later();
+  const other = tasks.run({ app: 'x', name: 'install-update', queued: false }, () => work.promise);
+  assert.equal(await options.launcher.busy(), 'task');
+  work.end();
+  await other;
+  const own = later(), mine = tasks.run({ app: 'launcher', name: 'install-update', queued: false }, () => own.promise);
+  assert.equal(await options.launcher.busy(), null);
+  own.end();
+  await mine;
+});
+
+test('the folder of installers stays during a download', async () => {
+  const { it, holds } = updates('launcher');
+  await it.download('x');
+  assert.deepEqual(holds, ['hold x', 'download', 'free x']);
 });

@@ -41,7 +41,8 @@ test('a computer without tools shows the catalogue; look and language stay', asy
 });
 
 test('open, install, cancel, repair, and what it takes', async () => {
-  const rift = it.addTool('rift-frame', both), maps = it.addTool('silent-cartographer', { runtime: ['runtime-pack'], 'core-krea2': ['main', 'extra'] });
+  const rift = it.addTool('rift-frame', both), maps = it.addTool('silent-cartographer', { runtime: ['runtime-pack'], 'core-krea2': ['main', 'extra'] },
+    { titles: { 'core-krea2': { 'zh-CN': 'Krea 2', en: 'Krea 2' } } });
   it.addTool('some-new-tool', { stuff: ['extra'] });
   await it.useSite(rift.lock);
   const before = readFileSync(it.at('shared/apps/rift-frame.json'), 'utf8');
@@ -86,6 +87,7 @@ test('open, install, cancel, repair, and what it takes', async () => {
   await expect(row('Rift Frame')).toContainText('需要修复');
   await button('管理', row('Rift Frame')).click();
   await button('检查并修复').click();
+  await button('用下载的文件替换').click(); // Somebody wrote the file, so it takes a second yes.
   await expect.poll(() => existsSync(model) && readFileSync(model).equals(good)).toBe(true);
   await button('开始体检').click();
   await expect(region('体检')).toContainText('main 已就绪');
@@ -135,13 +137,36 @@ test('tools go on without the launcher', async () => {
   rmSync(it.at('profile'), { recursive: true });
   expect(readdirSync(it.at('shared/apps'))).toEqual(['rift-frame.json']);
   const settings = readFileSync(it.at('shared/settings.json'), 'utf8') + readFileSync(it.at('shared/verified.json'), 'utf8');
-  expect(settings).not.toMatch(/launcher|profile/);
+  for (const text of ['kakunouko-launcher', JSON.stringify(it.at('profile')).slice(1, -1)]) expect(settings).not.toContain(text);
   execFileSync(rift.program, { env: it.env });
   expect(rift.log()).toMatch(/^1\.0\.0 /);
   const status = await it.kakunouko(rift.lock, 'status');
   expect(status.code, status.err).toBe(0);
   expect(status.out.match(/"state": ?"ready"/g)).toHaveLength(2);
   expect((await it.kakunouko(rift.lock, 'repair')).code).toBe(0);
+});
+
+test('nothing is repaired below a tool that is open', async () => {
+  const rift = it.addTool('rift-frame', both, { stay: true });
+  await it.useSite(rift.lock);
+  run = await it.start();
+  await button('打开', row('Rift Frame')).click();
+  await expect.poll(rift.log).toContain('1.0.0 ');
+  await button('管理', row('Rift Frame')).click();
+  await button('安装', region('运行环境与模型')).click();
+  const packs = it.at('shared/components');
+  await expect(button('检查并修复')).toBeVisible();
+  const file = path.join(packs, readdirSync(packs).find(name => name.startsWith('runtime-pack-')), 'bin/tool'), good = readFileSync(file);
+  writeFileSync(file, 'changed');
+  await button('检查并修复').click();
+  await expect(region('运行环境与模型')).toContainText('请关闭它们后重试');
+  expect(readFileSync(file, 'utf8')).toBe('changed');
+  rift.quit();
+  await expect.poll(async () => {
+    await button('检查并修复').click();
+    await expect(button('取消', region('运行环境与模型'))).toHaveCount(0);
+    return readFileSync(file).equals(good);
+  }).toBe(true);
 });
 
 test('update a tool that is open, and go back', async () => {

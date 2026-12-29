@@ -28,37 +28,7 @@
       "unit": "05",
       "app": "silent-cartographer",
       "kind": "desktop",
-      "page": "tools/silent-cartographer/",
-      "features": {
-        "core-krea2": {
-          "zh-CN": "Krea 2",
-          "en": "Krea 2"
-        },
-        "core-moss": {
-          "zh-CN": "MOSS-Image",
-          "en": "MOSS-Image"
-        },
-        "core-zimage": {
-          "zh-CN": "Z-Image",
-          "en": "Z-Image"
-        },
-        "pack-pixel-art": {
-          "zh-CN": "像素画",
-          "en": "Pixel art"
-        },
-        "pack-krea2-edit": {
-          "zh-CN": "编辑与局部重绘",
-          "en": "Editing and inpainting"
-        },
-        "pack-nsfw-uncensored": {
-          "zh-CN": "成人内容（可选）",
-          "en": "Adult content (optional)"
-        },
-        "pack-sr-upscalers": {
-          "zh-CN": "放大与抠图",
-          "en": "Upscaling and cut-outs"
-        }
-      }
+      "page": "tools/silent-cartographer/"
     },
     {
       "unit": "00",

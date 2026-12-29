@@ -1,11 +1,19 @@
 // Updates of the tools and of the launcher itself, all through the kit's updater.
 const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { problem, isRunning, targetOf } = require('./tools.cjs');
 
+async function sha512Of(file) {
+  const hash = createHash('sha512');
+  for await (const block of createReadStream(file)) hash.update(block);
+  return hash.digest('base64');
+}
+
 /** Puts the checked installer in the place of the tool. On Windows it also starts the tool. */
-async function install(tool, file) {
+async function install(tool, file, sha512) {
   if (process.platform === 'win32') {
     const code = await new Promise((resolve, reject) => {
       const child = spawn(file, ['--updated', '/S', '--force-run'], { stdio: 'ignore', windowsHide: true });
@@ -19,6 +27,8 @@ async function install(tool, file) {
   const fresh = path.join(path.dirname(tool.path), `.${path.basename(tool.path)}.new`);
   try {
     await fs.copyFile(file, fresh);
+    // The copy is what will run; the original is in a folder that other programs write to.
+    if (await sha512Of(fresh) !== sha512) throw problem('update.damaged', `${file} was changed after it was checked`);
     await fs.chmod(fresh, 0o755);
     await fs.rename(fresh, tool.path);
   } catch (error) {
@@ -29,12 +39,13 @@ async function install(tool, file) {
 }
 
 /**
- * `find(app)` is the tool as registered, `call` a call to its kakunouko, `releases` what
- * releases.json says, `after(app)` runs once a tool was replaced.
+ * `find(app)` is the tool as registered now, `call` a call to its kakunouko, `hold(app, action)`
+ * keeps that open meanwhile, `releases` is what releases.json says, `after(app)` runs once a
+ * tool was replaced.
  */
 class Updates {
-  constructor({ createUpdater, tasks, call, find, releases, changed, after, own }) {
-    Object.assign(this, { createUpdater, tasks, call, find, releases, changed, after, own });
+  constructor({ createUpdater, tasks, call, hold, find, releases, changed, after, own }) {
+    Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, after, own });
     this.all = new Map();
     this.versions = new Map(); // What was installed here, until the tool says so itself.
   }
@@ -62,17 +73,17 @@ class Updates {
       // A kept installer is used without a download, but the updater only looks for it on behalf of an address.
       kit, channel: 'site', releaseUrls, downloadBases: downloadBases.length ? downloadBases : ['https://kept.invalid/'], keys,
       busy: async () => {
-        if (self) return this.tasks.active().some(t => t.name !== 'install-update') ? 'task' : null;
+        if (self) return this.tasks.active().some(t => t.app !== app || t.name !== 'install-update') ? 'task' : null;
         if (this.tasks.active(app).some(t => t.name !== 'install-update')) return 'task';
-        return isRunning(this.find(app).path) ? 'running' : null;
+        return await isRunning(this.find(app).path) ? 'running' : null;
       },
       shutdown: self ? this.own.shutdown : async () => {},
       managed: self ? undefined : {
         version: () => this.version(app),
         target: targetOf(this.find(app).path),
-        install: async file => {
+        install: async (file, sha512) => {
           const tool = this.find(app), { version } = updater.state;
-          await install(tool, file);
+          await this.hold(app, () => install(tool, file, sha512));
           this.versions.set(app, { version, before: tool.version });
           await this.after(app);
         },
@@ -100,7 +111,8 @@ class Updates {
       const stop = updater.onChange(s => s.state === 'downloading' &&
         progress({ stage: 'download', bytes_done: s.percent, bytes_total: 100, rate: s.rate, percent: s.percent }));
       try {
-        const state = await start(updater);
+        // Nobody may move the folder that the installer goes to.
+        const state = await this.hold(app, () => start(updater));
         if (state.state === 'failed') throw problem(state.key, state.detail);
         if (state.state !== 'ready') throw problem('cancelled', 'cancelled');
       } finally {
@@ -128,7 +140,7 @@ class Updates {
         await updater.installAndRestart();
         const { state, key, detail } = updater.state;
         if (state === 'failed') throw problem(key, detail);
-        if (state === 'ready') throw problem('cancelled', 'cancelled');
+        if (state !== 'idle') throw problem('cancelled', 'cancelled'); // Also when the tool was updated in another way.
         this.check(app)?.catch(() => {}); // Says what one can go back to now.
       } finally {
         stop();

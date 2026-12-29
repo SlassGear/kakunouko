@@ -6,7 +6,7 @@ const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Updates } = require('./lib/updates.cjs');
-const { problem, sharedRoot, listTools, lockOf, featuresOf, cleanEnvironment } = require('./lib/tools.cjs');
+const { problem, sharedRoot, listTools, lockOf, featuresOf, isRunning, cleanEnvironment } = require('./lib/tools.cjs');
 
 // Not the name of the program `kakunouko`: on Windows the two must not meet in one folder.
 const OWN = 'kakunouko-launcher';
@@ -35,17 +35,42 @@ const handle = (channel, action) => ipcMain.handle(channel, async (_event, ...ar
 });
 
 let tools = [];
+function readTools() {
+  const now = listTools(root);
+  if (JSON.stringify(now) === JSON.stringify(tools)) return;
+  tools = now;
+  send('tools');
+}
 function find(name) {
   const tool = tools.find(t => t.app === name);
   if (!tool) throw problem('tool.unknown', `${name} is not installed`);
   return tool;
 }
-const lockFile = async name => (name === OWN ? resource('components.json') : lockOf(find(name), path.join(app.getPath('userData'), 'locks')));
+const locks = () => path.join(app.getPath('userData'), 'locks');
+const lockFile = async (name, options) => (name === OWN ? resource('components.json') : lockOf(find(name), locks(), options));
+
+/** Updates ask only for the name of the tool and the folder of installers, so they need no list of its own. */
+const UPDATES = 'updates:';
+function lockForUpdates(name) {
+  if (name === OWN) return resource('components.json');
+  const file = path.join(locks(), 'updates', `${path.basename(name)}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(resource('components.json'), 'utf8')), app: name }));
+  return file;
+}
+
+/** A tool that was updated may not have run yet, and only its list says what was installed for it. */
+async function listsInReach() {
+  const all = await Promise.all(tools.map(tool => lockOf(tool, locks(), { extract: false }).catch(() => null)));
+  return all.filter(Boolean); // Nothing was installed from here for a list that was never opened.
+}
 
 const tasks = new Tasks();
-const sessions = new Sessions(async name => Kit.open({ program, lock: await lockFile(name), version: '' }));
+const sessions = new Sessions(async name => Kit.open({ program, version: '',
+  lock: name.startsWith(UPDATES) ? lockForUpdates(name.slice(UPDATES.length)) : await lockFile(name) }));
 const updates = new Updates({
-  createUpdater, tasks, find: name => tools.find(t => t.app === name), call: (...args) => sessions.call(...args),
+  createUpdater, tasks, find: name => { readTools(); return tools.find(t => t.app === name); },
+  call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
   releases: JSON.parse(fs.readFileSync((!app.isPackaged && process.env.KAKUNOUKO_LAUNCHER_RELEASES) || resource('releases.json'), 'utf8')),
   changed: name => send('updates', name),
   after: async name => {
@@ -74,18 +99,12 @@ function start(tool) {
 /** Tools come, go and change their version while the launcher is open. */
 function watchTools() {
   const folder = path.join(root, 'apps');
-  const read = () => {
-    const now = listTools(root);
-    if (JSON.stringify(now) === JSON.stringify(tools)) return;
-    tools = now;
-    send('tools');
-  };
   fs.mkdirSync(folder, { recursive: true });
   let timer;
-  const soon = () => { clearTimeout(timer); timer = setTimeout(read, 200); };
+  const soon = () => { clearTimeout(timer); timer = setTimeout(readTools, 200); };
   fs.watch(folder, soon).on('error', () => {});
   app.on('browser-window-focus', soon); // An uninstalled tool leaves its entry unchanged.
-  read();
+  readTools();
 }
 
 const settingsFile = () => path.join(app.getPath('userData'), 'launcher.json');
@@ -114,7 +133,7 @@ function serve() {
     return { settings: saved, locale: language(saved) };
   });
   handle('tools', () => tools.map(tool => ({ ...tool, version: updates.version(tool.app), updates: updates.active(tool.app) })));
-  handle('features', async name => featuresOf(await lockFile(name)));
+  handle('features', async (name, extract) => featuresOf(await lockFile(name, { extract: extract === true })));
   handle('open', open);
   handle('reveal', name => shell.showItemInFolder(find(name).path));
   handle('page', address => {
@@ -133,15 +152,20 @@ function serve() {
 
   handle('call', async (id, name, method, params) => {
     const stop = new AbortController();
-    const run = (signal, report) => sessions.call(name, method, params, { signal, progress: p => { report?.(p); send('progress', id, p); } });
+    const locks = ['usage', 'clean'].includes(method) ? await listsInReach() : undefined;
+    const run = (signal, report, more = { locks }) => sessions.call(name, method, { ...params, ...more }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());
-        return await run(stop.signal);
+        // A list of a later format must not hide what takes space. Deleting then refuses.
+        return await run(stop.signal).catch(error => (method === 'usage' && error.key === 'lock.invalid' ? run(stop.signal, null, {}) : Promise.reject(error)));
       }
       if (!WORK.includes(method)) throw problem('request.unknown', method);
-      const result = tasks.run({ app: name, name: method, feature: params?.feature }, (signal, report) =>
-        (ALONE.includes(method) ? sessions.alone(name, () => run(signal, report)) : run(signal, report)));
+      const result = tasks.run({ app: name, name: method, feature: params?.feature }, async (signal, report) => {
+        // It may use its runtime without an open kakunouko, which is all that the store can see.
+        if (method === 'repair' && await isRunning(find(name).path)) throw problem('store.inUse', `${name} is open`);
+        return ALONE.includes(method) ? sessions.alone(name, () => run(signal, report)) : run(signal, report);
+      });
       const task = tasks.list[0];
       calls.set(id, () => tasks.cancel(task.id));
       return await result;

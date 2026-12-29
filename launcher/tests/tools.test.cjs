@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,6 +30,21 @@ test('tools: installed, uninstalled, on a missing disk, and unreadable entries',
   assert.deepEqual(tools.listTools(root).map(x => [x.app, x.version, x.connected]), [['disk', '2.0.0', false], ['here', '2.0.0', true]]);
 });
 
+test('a tool in the root of a disk that is not connected', linux, t => {
+  const base = path.join(folder(t), 'media'), away = file => tools.awayDisk(path.join(base, file), [base], 'me');
+  for (const dir of ['empty', 'there/Other', 'me/there/Other', 'me/empty']) fs.mkdirSync(path.join(base, dir), { recursive: true });
+  for (const [file, want] of Object.entries({
+    'gone/T.AppImage': true, 'empty/T.AppImage': true, 'there/T.AppImage': false, 'there/Tool/T.AppImage': false,
+    'me/gone/T.AppImage': true, 'me/empty/T.AppImage': true, 'me/there/T.AppImage': false, 'me/there/Tool/T.AppImage': false,
+  })) assert.equal(away(file), want, file);
+  assert.equal(away('../elsewhere/T.AppImage'), false);
+
+  const root = folder(t);
+  write(path.join(root, 'apps/x.json'), JSON.stringify({ app: 'x', path: path.join(base, 'gone/T.AppImage'), lock: '/x' }));
+  assert.deepEqual(tools.listTools(root), []);
+  assert.deepEqual(tools.listTools(root, () => true).map(x => x.connected), [false]);
+});
+
 test('the shared folder is where kakunouko has it', () => {
   assert.equal(tools.sharedRoot({ SLASSGEAR_HOME: path.resolve('/a/b') }), path.resolve('/a/b'));
   if (process.platform !== 'linux') return;
@@ -39,10 +55,10 @@ test('the shared folder is where kakunouko has it', () => {
 test('only features of this platform', t => {
   const file = write(path.join(folder(t), 'lock.json'), JSON.stringify({
     components: [{ id: 'a', platform: 'any' }, { id: 'w', platform: 'windows-x64' }, { id: 'l', platform: 'linux-x64' }],
-    features: [{ id: 'both', components: ['a'] }, { id: 'win', components: ['a', 'w'] }, { id: 'lin', components: ['l'] }],
+    features: [{ id: 'both', components: ['a'] }, { id: 'win', components: ['a', 'w'] }, { id: 'lin', components: ['l'], title: { 'zh-CN': '林', en: 'Lin' } }],
   }));
-  assert.deepEqual(tools.featuresOf(file, 'linux-x64'), ['both', 'lin']);
-  assert.deepEqual(tools.featuresOf(file, 'windows-x64'), ['both', 'win']);
+  assert.deepEqual(tools.featuresOf(file, 'linux-x64'), [{ id: 'both', title: undefined }, { id: 'lin', title: { 'zh-CN': '林', en: 'Lin' } }]);
+  assert.deepEqual(tools.featuresOf(file, 'windows-x64'), ['both', 'win'].map(id => ({ id, title: undefined })));
 });
 
 test('another tool does not see our own AppImage', () => {
@@ -57,7 +73,11 @@ test('the lock inside an AppImage is taken out once per version', linux, async t
   const tool = { app: 'x', path: program, lock: '/tmp/.mount_gone/resources/components.json', connected: true };
   await assert.rejects(tools.lockOf({ ...tool, connected: false }, cache), { key: 'tool.lockMissing' });
   await assert.rejects(tools.lockOf({ ...tool, lock: '/gone/components.json' }, cache), { key: 'tool.lockMissing' });
-  await assert.rejects(tools.lockOf(tool, cache), { key: 'tool.lockMissing' }); // Does not run.
+  await assert.rejects(tools.lockOf(tool, cache), /Command failed|spawn/); // It was asked.
+  await assert.rejects(tools.lockOf(tool, cache, { extract: false }), /is inside/);
+  await assert.rejects(tools.lockOf({ ...tool, lock: '/tmp/.mount_gone/resources/../../../x.json' }, cache), /not a plain path/);
+  fs.writeFileSync(program, 'ELF     AI\u0001', { mode: 0o755 }); // Type 1 would start the tool instead.
+  await assert.rejects(tools.lockOf(tool, cache), /is missing/);
   assert.deepEqual(fs.readdirSync(cache), []);
   const real = process.env.APPIMAGE_FOR_TEST;
   if (!real) return;
@@ -87,25 +107,51 @@ test('a running program is seen, and its file is replaced under the same name', 
   const temp = folder(t), program = path.join(temp, 'T.AppImage');
   fs.copyFileSync('/usr/bin/sleep', program);
   fs.chmodSync(program, 0o755);
-  assert.equal(tools.isRunning(program), false);
+  assert.equal(await tools.isRunning(program), false);
   const child = spawn(program, ['30'], { stdio: 'ignore' });
   await new Promise(resolve => child.once('spawn', resolve));
-  assert.equal(tools.isRunning(program), true);
+  assert.equal(await tools.isRunning(program), true);
   child.kill();
   await new Promise(resolve => child.once('close', resolve));
-  assert.equal(tools.isRunning(program), false);
+  assert.equal(await tools.isRunning(program), false);
 
-  await install({ path: program }, write(path.join(temp, 'new/file'), 'new'));
+  const sha512 = createHash('sha512').update('new').digest('base64');
+  write(path.join(temp, 'new/file'), 'changed');
+  await assert.rejects(install({ path: program }, path.join(temp, 'new/file'), sha512), { key: 'update.damaged' });
+  assert.notEqual(fs.readFileSync(program, 'latin1').length, 'changed'.length);
+  await install({ path: program }, write(path.join(temp, 'new/file'), 'new'), sha512);
   assert.equal(fs.readFileSync(program, 'utf8'), 'new');
   assert.equal(fs.statSync(program).mode & 0o111, 0o111);
-  await assert.rejects(install({ path: program }, path.join(temp, 'missing')));
+  await assert.rejects(install({ path: program }, path.join(temp, 'missing'), sha512));
   assert.equal(fs.readFileSync(program, 'utf8'), 'new');
   assert.deepEqual(fs.readdirSync(temp).sort(), ['T.AppImage', 'new']);
   if (process.getuid() === 0) return;
   fs.chmodSync(temp, 0o555);
   try {
-    await assert.rejects(install({ path: program }, path.join(temp, 'new/file')), { key: 'file.denied' });
+    await assert.rejects(install({ path: program }, path.join(temp, 'new/file'), sha512), { key: 'file.denied' });
   } finally {
     fs.chmodSync(temp, 0o755);
   }
+});
+
+test('a program that cannot be opened for writing is looked up, and runs in doubt', linux, async t => {
+  if (process.getuid() === 0) return;
+  const temp = folder(t), program = path.join(temp, 'T.AppImage');
+  fs.copyFileSync('/usr/bin/sleep', program);
+  fs.chmodSync(program, 0o555);
+  assert.equal(await tools.isRunning(program), false);
+  const child = spawn(program, ['30'], { stdio: 'ignore' });
+  await new Promise(resolve => child.once('spawn', resolve));
+  assert.equal(await tools.isRunning(program), true);
+  // Replaced below it: the new file is free, but the old program goes on.
+  fs.copyFileSync('/usr/bin/sleep', `${program}.new`);
+  fs.chmodSync(`${program}.new`, 0o755);
+  fs.renameSync(`${program}.new`, program);
+  assert.equal(await tools.isRunning(program), true);
+  child.kill();
+  await new Promise(resolve => child.once('close', resolve));
+  assert.equal(await tools.isRunning(program), false);
+  fs.chmodSync(program, 0o555);
+  assert.equal(await tools.isRunning(program, async () => { throw new Error('no list'); }), true);
+  assert.equal(await tools.isRunning(path.join(temp, 'none')), false);
 });

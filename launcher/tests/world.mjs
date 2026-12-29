@@ -56,22 +56,22 @@ export async function world() {
     sources: [{ type: 'huggingface', repo: 'test/test', revision: 'a'.repeat(40), file: name }] });
 
   /** Writes a lock with these features, all from the same two models and one runtime. */
-  function lock(app, features) {
+  function lock(app, features, titles) {
     const file = at(`${app}.components.json`);
     writeFileSync(file, JSON.stringify({ schema: 'slassgear.components', schema_version: 1, app,
       components: [{ ...common, id: 'runtime-pack', kind: 'pack', format: 'tar.gz', checks: ['bin/tool'], files: [pin('runtime.tar.gz')] }, model('main.safetensors'), model('extra.safetensors')],
-      features: Object.entries(features).map(([id, components]) => ({ id, components })) }));
+      features: Object.entries(features).map(([id, components]) => ({ id, components, title: titles[id] })) }));
     return file;
   }
 
   /** Puts a tool on the computer and opens it once. */
-  it.addTool = (app, features, { stay = false, version = '1.0.0' } = {}) => {
+  it.addTool = (app, features, { stay = false, version = '1.0.0', titles = {} } = {}) => {
     const folder = at('tools', app), program = path.join(folder, windows ? 'Tool.exe' : 'Tool.AppImage'), log = path.join(folder, 'log.txt');
     mkdirSync(folder, { recursive: true });
     cpSync(bin(`tool-${version}`), program);
     chmodSync(program, 0o755);
     if (windows) writeFileSync(path.join(folder, 'Uninstall Tool.exe'), '');
-    const config = more => writeFileSync(program + '.json', JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features), log, ...more }));
+    const config = more => writeFileSync(program + '.json', JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, titles), log, ...more }));
     config({});
     execFileSync(program, { env });
     writeFileSync(log, '');

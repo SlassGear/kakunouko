@@ -19,7 +19,7 @@ interface Host {
   info(): Answer<Info>;
   settings(change: Partial<Settings>): Answer<{ settings: Settings; locale: Locale }>;
   tools(): Answer<Tool[]>;
-  features(app: string): Answer<string[]>;
+  features(app: string, extract: boolean): Answer<{ id: string; title?: Text }[]>;
   open(app: string): Answer<void>;
   reveal(app: string): Answer<void>;
   page(address: string): Answer<void>;
@@ -49,8 +49,9 @@ export const entries = catalog.tools as Entry[];
 export const entryOf = (app: string) => entries.find(e => e.app === app);
 const common = catalog.features as Record<string, Text>;
 
-/** A tool that the catalogue does not describe is shown with its own ids. */
-const titleOf = (app: string, feature: string): Text => entryOf(app)?.features?.[feature] ?? common[feature] ?? { 'zh-CN': feature, en: feature };
+const own = new Map<string, Text>();
+/** What the tool itself says comes first, and its id when nobody has a title. */
+const titleOf = (app: string, feature: string): Text => own.get(`${app} ${feature}`) ?? entryOf(app)?.features?.[feature] ?? common[feature] ?? { 'zh-CN': feature, en: feature };
 export const featureTitle = (app: string, feature: string, locale: Locale) => titleOf(app, feature)[locale];
 
 /** The page in the user's language. */
@@ -80,12 +81,18 @@ const bridge = (app: string): Bridge => ({
 
 const environments = new Map<string, Promise<Environment>>();
 
-/** One per tool and version for the whole life of the window, so that its tasks go on on every page. */
-export function environmentOf(app: string, version: string): Promise<Environment> {
+/**
+ * One per tool and version for the whole life of the window, so that its tasks go on on every page.
+ * The list of an AppImage has to be taken out of it once, which only happens with `extract`.
+ */
+export function environmentOf(app: string, version: string, extract: boolean): Promise<Environment> {
   const key = `${app} ${version}`;
   let env = environments.get(key);
   if (!env) {
-    env = ask(host.features(app)).then(ids => new Environment(bridge(app), ids.map((id): Feature => ({ id, title: titleOf(app, id) }))));
+    env = ask(host.features(app, extract)).then(rows => {
+      for (const { id, title } of rows) if (title) own.set(`${app} ${id}`, title);
+      return new Environment(bridge(app), rows.map(({ id }): Feature => ({ id, title: titleOf(app, id) })));
+    });
     env.catch(() => environments.delete(key));
     environments.set(key, env);
   }

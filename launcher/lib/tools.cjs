@@ -3,6 +3,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { promisify } = require('node:util');
 
 const problem = (key, detail, values = {}) => Object.assign(new Error(detail), { key, values });
 
@@ -14,8 +15,21 @@ function sharedRoot(env = process.env) {
   return path.join(os.homedir(), '.local', 'share', 'slassgear');
 }
 
+/** Whether the program is on a disk that is not mounted now: its mount point is missing or empty. */
+function awayDisk(program, bases = ['/mnt', '/media', '/run/media'], user = os.userInfo().username) {
+  if (process.platform === 'win32') return false; // The drive itself is missing there.
+  const base = bases.find(folder => program.startsWith(folder + path.sep));
+  if (!base) return false;
+  const parts = program.slice(base.length + 1).split(path.sep);
+  try {
+    return fs.readdirSync(path.join(base, ...parts.slice(0, parts[0] === user && parts.length > 2 ? 2 : 1))).length === 0;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+}
+
 /** An uninstalled tool is left out; one on a disk that is not connected is not. */
-function listTools(root) {
+function listTools(root, away = awayDisk) {
   let names = [];
   try {
     names = fs.readdirSync(path.join(root, 'apps')).filter(name => name.endsWith('.json'));
@@ -32,12 +46,13 @@ function listTools(root) {
     }
     if (row?.app !== name.slice(0, -5) || typeof row.path !== 'string' || !path.isAbsolute(row.path) || typeof row.lock !== 'string') continue;
     const connected = fs.existsSync(row.path);
-    if (!connected && fs.existsSync(path.dirname(path.dirname(row.path)))) continue;
+    if (!connected && fs.existsSync(path.dirname(path.dirname(row.path))) && !away(row.path)) continue;
     tools.push({ app: row.app, version: String(row.versions?.[0]?.version ?? ''), path: row.path, lock: row.lock, connected });
   }
   return tools.sort((a, b) => a.app.localeCompare(b.app));
 }
 
+/** Only type 2 takes a part out when asked to. Type 1 would start the tool. */
 function isAppImage(file) {
   if (!file.endsWith('.AppImage')) return false;
   const head = Buffer.alloc(11), handle = fs.openSync(file, 'r');
@@ -46,20 +61,24 @@ function isAppImage(file) {
   } finally {
     fs.closeSync(handle);
   }
-  return head.subarray(8, 10).toString('latin1') === 'AI';
+  return head.subarray(8, 11).toString('latin1') === 'AI\x02';
 }
 
 /**
  * The tool's component lock. That of an AppImage is only in reach while the tool runs,
- * so it is taken out of the file once per version and kept in `cache`.
+ * so it is taken out of the file once per version and kept in `cache`. That runs a part of
+ * the file: only with `extract`, when the user turned to this tool.
  */
-async function lockOf(tool, cache) {
+async function lockOf(tool, cache, { extract = true } = {}) {
+  // Another program wrote this path, and a part of it names a file to take out.
+  if (tool.lock.split(/[\\/]/).includes('..')) throw problem('tool.lockMissing', `${tool.lock} is not a plain path`);
   if (fs.existsSync(tool.lock)) return tool.lock;
   const inside = /[\\/](resources[\\/].+)$/.exec(tool.lock)?.[1];
   if (!tool.connected || !inside || !isAppImage(tool.path)) throw problem('tool.lockMissing', `${tool.lock} is missing`);
   const { size, mtimeMs } = fs.statSync(tool.path);
   const kept = path.join(cache, `${tool.app}-${size}-${Math.round(mtimeMs)}.json`);
   if (fs.existsSync(kept)) return kept;
+  if (!extract) throw problem('tool.lockMissing', `${tool.lock} is inside ${tool.path}`);
   fs.mkdirSync(cache, { recursive: true });
   const temp = fs.mkdtempSync(path.join(cache, '.unpack-'));
   try {
@@ -80,17 +99,38 @@ async function lockOf(tool, cache) {
 function featuresOf(lockFile, platform = process.platform === 'win32' ? 'windows-x64' : 'linux-x64') {
   const { components = [], features = [] } = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
   const here = new Set(components.filter(c => c.platform === platform || c.platform === 'any').map(c => c.id));
-  return features.filter(f => f.components.every(id => here.has(id))).map(f => f.id);
+  return features.filter(f => f.components.every(id => here.has(id))).map(({ id, title }) => ({ id, title }));
 }
 
-/** A program that runs cannot be opened for writing. Nothing is written. */
-function isRunning(program) {
+/** Looks for `program` among the processes of this user. Throws when there is no list. */
+async function inProcessList(program) {
+  if (process.platform === 'win32') {
+    const name = path.basename(program); // The path is not in this list; another program of that name counts too.
+    const { stdout } = await promisify(execFile)('tasklist', ['/FO', 'CSV', '/NH', '/FI', `IMAGENAME eq ${name}`], { windowsHide: true, timeout: 20_000 });
+    return stdout.toLowerCase().includes(`"${name.toLowerCase()}"`);
+  }
+  const real = fs.realpathSync(program);
+  return fs.readdirSync('/proc').some(pid => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      return fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '') === real;
+    } catch {
+      return false; // It ended, or it belongs to somebody else, who has other shared folders.
+    }
+  });
+}
+
+/** A program that runs cannot be opened for writing. Nothing is written. In doubt it runs. */
+async function isRunning(program, listed = inProcessList) {
   try {
     fs.closeSync(fs.openSync(program, 'r+'));
+    if (process.platform === 'win32') return false;
   } catch (error) {
-    return error.code === 'EBUSY' || error.code === 'ETXTBSY';
+    if (error.code === 'ENOENT') return false;
+    if (error.code === 'EBUSY' || error.code === 'ETXTBSY') return true;
   }
-  return false;
+  // Not ours to write, which says nothing; or replaced while the old one goes on.
+  return listed(program).catch(() => true);
 }
 
 /** How the tool was installed, for updates: '' when it cannot be replaced. */
@@ -117,4 +157,4 @@ function cleanEnvironment(env = process.env) {
   return out;
 }
 
-module.exports = { problem, sharedRoot, listTools, lockOf, featuresOf, isRunning, targetOf, cleanEnvironment };
+module.exports = { problem, sharedRoot, awayDisk, listTools, lockOf, featuresOf, isRunning, targetOf, cleanEnvironment };

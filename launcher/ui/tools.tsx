@@ -14,16 +14,16 @@ function Logo({ app, size }: { app: string; size: number }) {
 
 const code = (app: string) => { const unit = unitOf(app); return unit && <span className="shrink-0 font-mono text-xs text-muted-foreground">SG-{unit.id}</span>; };
 
-function useEnvironmentOf(tool: Tool) {
+function useEnvironmentOf(tool: Tool, extract: boolean) {
   const [env, setEnv] = useState<Environment | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     let gone = false;
     setProblem(null);
-    environmentOf(tool.app, tool.version).then(value => { if (!gone) setEnv(value); }, error => { if (!gone) setProblem(error); });
+    environmentOf(tool.app, tool.version, extract).then(value => { if (!gone) setEnv(value); }, error => { if (!gone) setProblem(error); });
     return () => { gone = true; };
-  }, [tool.app, tool.version, turn]);
+  }, [tool.app, tool.version, extract, turn]);
   return { env, problem, retry: () => setTurn(turn + 1) };
 }
 
@@ -73,7 +73,7 @@ function Content({ env, t }: Shared & { env: Environment | null }) {
 
 function InstalledRow({ tool, onManage, ...x }: Shared & { tool: Tool; onManage(): void }) {
   const { t, locale } = x;
-  const { env, problem } = useEnvironmentOf(tool);
+  const { env, problem } = useEnvironmentOf(tool, false);
   const info = useUpdateInfo(tool.app);
   const start = useOpen(tool.app);
   return <li className="space-y-3 px-4 py-3.5" aria-label={nameOf(tool.app)}>
@@ -148,7 +148,7 @@ export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: s
 
 export function ToolPage({ tool, apps, onBack, ...x }: Shared & { tool: Tool; apps: Record<string, string>; onBack(): void }) {
   const { t, locale } = x;
-  const { env, problem, retry } = useEnvironmentOf(tool);
+  const { env, problem, retry } = useEnvironmentOf(tool, true);
   const start = useOpen(tool.app);
   return <div>
     <Button kind="quiet" className="-ml-2.5 mb-3" onClick={onBack}><ArrowLeft className="size-4" aria-hidden />{t('back')}</Button>

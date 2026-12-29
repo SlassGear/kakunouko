@@ -43,6 +43,6 @@ jobs:
       - run: npm run pack
       - name: The package
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then program=release/win-unpacked/Kakunouko.exe; else program=release/linux-unpacked/kakunouko-launcher; fi
+          if [ "$RUNNER_OS" = Windows ]; then program=release/win-unpacked/kakunouko-launcher.exe; else program=release/linux-unpacked/kakunouko-launcher; fi
           export KAKUNOUKO_LAUNCHER_TEST_EXECUTABLE="$(node -p 'path.resolve(process.argv[1])' "$program")"
           npm run test:e2e

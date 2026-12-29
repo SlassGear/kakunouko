@@ -57,6 +57,7 @@
       { "from": "../LICENSE", "to": "LICENSE" }
     ],
     "win": {
+      "executableName": "kakunouko-launcher",
       "icon": "branding/icon.png",
       "target": [{ "target": "nsis", "arch": ["x64"] }]
     },
