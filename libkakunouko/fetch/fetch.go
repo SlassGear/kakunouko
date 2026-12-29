@@ -290,7 +290,8 @@ func (d *Fetcher) receive(ctx context.Context, u, part string, offset int64, f l
 	return nil
 }
 
-// Verify hashes path and compares it with f. m may be nil.
+// Verify hashes path and compares it with f. m may be nil. Only the size counts when no
+// hash is known, which never happens with files of a lock.
 func Verify(ctx context.Context, path string, f lock.File, m *Meter) error {
 	in, err := os.Open(path)
 	if err != nil {
@@ -306,7 +307,7 @@ func Verify(ctx context.Context, path string, f lock.File, m *Meter) error {
 	if _, err := io.CopyBuffer(io.MultiWriter(h, m), osfs.Reader(ctx, in), make([]byte, 4<<20)); err != nil {
 		return err
 	}
-	if hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
+	if f.SHA256 != "" && hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
 		return errWrongContent
 	}
 	return nil

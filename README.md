@@ -92,6 +92,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | `path` | `component` |
 | `adopt` | `component`、`folder`：原地沿用旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |
+| `model.fetch` | `urls`、`path`、`sha256`、`tokens`：下载清单以外、由用户指定的模型（如 LoRA）。来源公布了哈希就校验；返回的 `verified` 说明是否校验过 |
 | `locations.get` | |
 | `locations.check` | `kind`、`path`：能否使用、剩余空间、搬移的大小；不改动任何内容 |
 | `locations.set` | `kind`、`path`、`keep`（默认保留原来的文件夹） |

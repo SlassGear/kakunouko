@@ -416,6 +416,12 @@ func match(pattern *regexp.Regexp, v any, where string) (string, error) {
 	return s, nil
 }
 
+// CheckPath accepts what a model's path in a lock may be.
+func CheckPath(path string) error {
+	_, err := relative(path, "path")
+	return err
+}
+
 // relative checks a path below the install folder that is safe on both systems.
 func relative(v any, where string) (string, error) {
 	s, err := text(v, where)

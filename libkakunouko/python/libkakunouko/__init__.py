@@ -143,6 +143,14 @@ class Kit:
     def choose_model(self, component, path=None):
         self.call("model.choose", component=component, path=os.path.abspath(path) if path else "")
 
+    def fetch_model(self, urls, path, progress=None, cancelled=None, *, sha256="", tokens=None):
+        """Download a file of the user's choice, e.g. a LoRA, to `path` below the model folder.
+
+        Returns path, size, sha256 and `verified`: whether the content is what `sha256` or the hash published by
+        Hugging Face or ModelScope says. `tokens` maps a host to the bearer token for it."""
+        return self.call("model.fetch", urls=list(urls), path=path, sha256=sha256 or "", tokens=tokens or {},
+                         progress=progress, cancelled=cancelled)
+
     def mirrors(self):
         return self.call("mirrors.get")
 
