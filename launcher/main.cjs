@@ -1,0 +1,235 @@
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Kit, createUpdater } = require('./kit/index.cjs');
+const { Sessions, ALONE } = require('./lib/sessions.cjs');
+const { Tasks } = require('./lib/tasks.cjs');
+const { Updates } = require('./lib/updates.cjs');
+const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
+
+// Not the name of the program `kakunouko`: on Windows the two must not meet in one folder.
+const OWN = 'kakunouko-launcher';
+const SITE = 'https://slassgear.com/';
+const LOOKS = ['status', 'path', 'locations.get', 'locations.check', 'mirrors.get', 'mirrors.set', 'model.choose', 'bundle.inspect', 'usage'];
+const WORK = ['install', 'repair', 'locations.set', 'locations.move', 'bundle.import', 'bundle.create', 'clean', 'checkup', 'diagnostics'];
+const FRESH = 6 * 60 * 60; // Seconds for which an answer about updates is good.
+
+app.setName('Kakunouko');
+const resource = name => path.join(app.isPackaged ? process.resourcesPath : __dirname, name);
+const program = path.join(app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.join(__dirname, 'kit', 'bin'),
+  process.platform === 'win32' ? 'kakunouko.exe' : 'kakunouko');
+const root = sharedRoot();
+
+let win = null, quitting = false;
+const send = (channel, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...args); };
+const plain = error => ({ key: error.key ?? 'internal', detail: String(error.message ?? error), values: error.values ?? {} });
+/** Electron drops the fields of errors on their way, so they travel as values. */
+const handle = (channel, action) => ipcMain.handle(channel, async (_event, ...args) => {
+  try {
+    return { result: await action(...args) };
+  } catch (error) {
+    return { problem: plain(error) };
+  }
+});
+
+let tools = [];
+function readTools() {
+  const now = listTools(root);
+  if (JSON.stringify(now) === JSON.stringify(tools)) return;
+  tools = now;
+  send('tools');
+}
+function find(name) {
+  const tool = tools.find(t => t.app === name);
+  if (!tool) throw problem('tool.unknown', `${name} is not installed`);
+  return tool;
+}
+const locks = () => path.join(app.getPath('userData'), 'locks');
+const lockFile = async (name, options) => (name === OWN ? resource('components.json') : lockOf(find(name), locks(), options));
+
+/** Updates ask only for the name of the tool and the folder of installers, so they need no list of its own. */
+const UPDATES = 'updates:';
+function lockForUpdates(name) {
+  if (name === OWN) return resource('components.json');
+  const file = path.join(locks(), 'updates', `${path.basename(name)}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(resource('components.json'), 'utf8')), app: name }));
+  return file;
+}
+
+const tasks = new Tasks();
+const sessions = new Sessions(async name => Kit.open({ program, version: '',
+  lock: name.startsWith(UPDATES) ? lockForUpdates(name.slice(UPDATES.length)) : await lockFile(name) }));
+const updates = new Updates({
+  createUpdater, tasks, find: name => { readTools(); return tools.find(t => t.app === name); },
+  call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
+  releases: JSON.parse(fs.readFileSync((!app.isPackaged && process.env.KAKUNOUKO_LAUNCHER_RELEASES) || resource('releases.json'), 'utf8')),
+  changed: name => send('updates', name),
+  after: async name => {
+    await sessions.renew(name);
+    if (process.platform !== 'win32') await start(find(name));
+    send('tools');
+  },
+  own: { app: OWN, shutdown: async () => { quitting = true; await sessions.closeAll(); } },
+});
+
+function open(name) {
+  const tool = find(name);
+  if (!tool.connected) throw problem('tool.offline', `${tool.path} is not connected`, { folder: path.dirname(tool.path) });
+  if (tasks.active(name).some(t => t.name === 'install-update' && t.progress === null)) throw problem('tool.updating', `${name} is being updated`);
+  return start(tool);
+}
+
+function start(tool) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(tool.path, [], { cwd: path.dirname(tool.path), detached: true, stdio: 'ignore', env: cleanEnvironment() });
+    child.once('error', error => reject(problem('tool.startFailed', String(error), { path: tool.path })));
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
+/** Tools come, go and change their version while the launcher is open. */
+function watchTools() {
+  const folder = path.join(root, 'apps');
+  fs.mkdirSync(folder, { recursive: true });
+  let timer;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(readTools, 200); };
+  fs.watch(folder, soon).on('error', () => {});
+  app.on('browser-window-focus', soon); // An uninstalled tool leaves its entry unchanged.
+  readTools();
+}
+
+const settingsFile = () => path.join(app.getPath('userData'), 'launcher.json');
+const DEFAULTS = { theme: 'system', locale: '' };
+function readSettings() {
+  try {
+    const { theme, locale } = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    return { theme: ['light', 'dark'].includes(theme) ? theme : 'system', locale: ['zh-CN', 'en'].includes(locale) ? locale : '' };
+  } catch {
+    return DEFAULTS;
+  }
+}
+const language = settings => settings.locale || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en');
+
+function serve() {
+  const calls = new Map();
+  handle('info', () => {
+    const settings = readSettings();
+    return { version: app.getVersion(), own: OWN, settings, locale: language(settings), platform: process.platform };
+  });
+  handle('settings', change => {
+    const settings = { ...readSettings(), ...change };
+    fs.writeFileSync(settingsFile(), JSON.stringify(settings));
+    const saved = readSettings();
+    nativeTheme.themeSource = saved.theme;
+    return { settings: saved, locale: language(saved) };
+  });
+  handle('tools', () => tools.map(tool => ({ ...tool, version: updates.version(tool.app), updates: updates.active(tool.app) })));
+  handle('features', async (name, extract) => featuresOf(await lockFile(name, { extract: extract === true })));
+  handle('open', open);
+  handle('reveal', name => shell.showItemInFolder(find(name).path));
+  handle('page', address => {
+    const url = new URL(address, SITE);
+    if (url.origin === new URL(SITE).origin) return shell.openExternal(url.href);
+    throw problem('internal', `${address} is not on the site`);
+  });
+  handle('choose', async (kind, name) => {
+    if (kind === 'save') {
+      const { filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), path.basename(name)), filters: [{ name: 'ZIP', extensions: ['zip'] }] });
+      return filePath || null;
+    }
+    const { filePaths } = await dialog.showOpenDialog(win, { properties: kind === 'folder' ? ['openDirectory', 'createDirectory'] : ['openFile'] });
+    return filePaths[0] ?? null;
+  });
+
+  handle('call', async (id, name, method, params) => {
+    const stop = new AbortController();
+    const lists = ['usage', 'clean'].includes(method) ? await listsInReach(tools, locks()) : undefined;
+    const run = (signal, report, more = { locks: lists }) => sessions.call(name, method, { ...params, ...more }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
+    try {
+      if (LOOKS.includes(method)) {
+        calls.set(id, () => stop.abort());
+        // A list of a later format must not hide what takes space. Deleting then refuses.
+        return await run(stop.signal).catch(error => (method === 'usage' && error.key === 'lock.invalid' ? run(stop.signal, null, {}) : Promise.reject(error)));
+      }
+      if (!WORK.includes(method)) throw problem('request.unknown', method);
+      const result = tasks.run({ app: name, name: method, feature: params?.feature }, (signal, report) => {
+        if (!ALONE.includes(method)) return run(signal, report);
+        return sessions.alone(name, () => (method === 'repair' ? repairClosed(async () => isRunning(find(name).path), run, signal, report) : run(signal, report)));
+      });
+      const task = tasks.list[0];
+      calls.set(id, () => tasks.cancel(task.id));
+      return await result;
+    } finally {
+      calls.delete(id);
+    }
+  });
+  ipcMain.on('cancel', (_event, id) => calls.get(id)?.());
+
+  handle('tasks', () => tasks.toJSON());
+  handle('tasks.cancel', id => tasks.cancel(id));
+  handle('tasks.clear', () => tasks.clear());
+  tasks.on('change', () => send('tasks', tasks.toJSON()));
+
+  handle('updates', (name, action) => {
+    if (name !== OWN) find(name);
+    if (action === 'get') return updates.get(name);
+    if (['check', 'download', 'cancel', 'installAndRestart', 'prepareGoBack'].includes(action)) {
+      const done = updates[action](name);
+      done?.catch?.(() => {}); // The state and the list of tasks say it.
+      return action === 'check' ? done?.then(() => {}) : undefined;
+    }
+    throw problem('request.unknown', String(action));
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1120, height: 760, minWidth: 760, minHeight: 540, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171d' : '#fafafa',
+    title: 'Kakunouko', icon: path.join(__dirname, 'branding', 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.on('close', event => {
+    if (quitting || !tasks.active().length) return;
+    event.preventDefault();
+    const zh = language(readSettings()) === 'zh-CN';
+    dialog.showMessageBox(win, {
+      type: 'question', cancelId: 1, defaultId: 1,
+      buttons: zh ? ['退出', '继续任务'] : ['Quit', 'Keep going'],
+      message: zh ? '还有任务没有完成' : 'Some tasks are not finished',
+      detail: zh ? '退出会停止它们。已下载的部分会保留，下次接着下载。' : 'Quitting stops them. What was downloaded is kept and continues next time.',
+    }).then(({ response }) => {
+      if (response !== 0) return;
+      quitting = true;
+      win.close();
+    });
+  });
+  win.loadFile(path.join(__dirname, 'dist', 'index.html'));
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.whenReady().then(() => {
+    nativeTheme.themeSource = readSettings().theme;
+    watchTools();
+    tidy(tools, locks());
+    serve();
+    createWindow();
+    for (const name of [OWN, ...tools.map(t => t.app)]) updates.check(name, FRESH)?.catch(() => {});
+  });
+  app.on('window-all-closed', async () => {
+    for (const task of tasks.active()) tasks.cancel(task.id);
+    await sessions.closeAll();
+    app.quit();
+  });
+}

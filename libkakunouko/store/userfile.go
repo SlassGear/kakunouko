@@ -62,8 +62,6 @@ func (s *Store) FetchModel(ctx context.Context, o UserFile) (*FetchedFile, error
 		return nil, err
 	}
 	defer l.Release()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	folder, err := s.receiving(ctx, Models)
 	if err != nil {
 		return nil, err

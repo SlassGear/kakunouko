@@ -29,7 +29,7 @@ const (
 type InstallOptions struct {
 	// Repair hashes everything and fetches again what is damaged.
 	Repair bool
-	// Replace also overwrites damaged models that the user put there.
+	// Replace also overwrites damaged models that the user put there or changed.
 	Replace  bool
 	Progress func(fetch.Progress)
 }
@@ -72,12 +72,11 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 		return err
 	}
 	defer l.Release()
-	i.mu.RLock()
-	defer i.mu.RUnlock()
 	v, err := i.view()
 	if err != nil {
 		return err
 	}
+	v.tidy(c)
 	st := v.status(c)
 	if st.State == Offline {
 		for _, p := range v.places[kindOf(c)] {
@@ -93,6 +92,27 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 		return i.model(ctx, c, st, v)
 	}
 	return i.pack(ctx, c, st, v)
+}
+
+// tidy deletes what a run left that was killed while it replaced a pack, once the pack is
+// ready. The caller holds the lock of the component. What cannot be deleted now is left
+// for the next run.
+func (v *view) tidy(c lock.Component) {
+	if c.Kind != lock.Pack {
+		return
+	}
+	if state, _ := v.pack(c); state != Ready {
+		return
+	}
+	for _, p := range v.places[Components] {
+		if p.online() {
+			os.RemoveAll(stagingOf(p.Path, c))
+		}
+	}
+}
+
+func stagingOf(folder string, c lock.Component) string {
+	return filepath.Join(folder, ".staging-"+c.Folder())
 }
 
 func (i *install) model(ctx context.Context, c lock.Component, st Status, v *view) error {
@@ -113,9 +133,13 @@ func (i *install) model(ctx context.Context, c lock.Component, st Status, v *vie
 	case Ready:
 		return nil
 	case Damaged:
+		// Ours only as long as size and time are those that we left. Otherwise somebody
+		// wrote it since, perhaps on purpose, and has to agree.
 		known := v.verified[st.Path]
-		if !i.Replace && !(i.Repair && known.Installed) {
-			return fault.New("file.wrong", map[string]any{"path": st.Path, "component": c.ID, "installed": known.Installed},
+		info, err := os.Stat(st.Path)
+		ours := err == nil && known.Installed && known.matches(info)
+		if !i.Replace && !(i.Repair && ours) {
+			return fault.New("file.wrong", map[string]any{"path": st.Path, "component": c.ID, "installed": ours},
 				"%s is not the pinned version of %s", st.Path, c.ID)
 		}
 		if err := osfs.WhenAllowed(ctx, filepath.Dir(st.Path), func() error { return os.Remove(st.Path) }); err != nil {
@@ -152,6 +176,12 @@ func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view
 	}
 	if err := osfs.NeedSpace(folder, st.Download+unpackedSize(c)); err != nil {
 		return err
+	}
+	if _, err := os.Lstat(filepath.Join(folder, c.Folder())); err == nil {
+		// Ask before the download, not only after it.
+		if err := i.alone(ctx, useWait, i.Progress, func(context.Context) error { return nil }); err != nil {
+			return err
+		}
 	}
 	m := i.meter(c, c.Size())
 	var parts []string
@@ -192,7 +222,7 @@ func unpackedSize(c lock.Component) int64 {
 }
 
 func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder string) error {
-	working := filepath.Join(folder, ".staging-"+c.Folder())
+	working := stagingOf(folder, c)
 	// We hold the lock, so anything here is left from a run that ended early.
 	if err := remove(ctx, working); err != nil {
 		return err
@@ -233,10 +263,22 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 		return err
 	}
 	target := filepath.Join(folder, c.Folder())
-	if err := remove(ctx, target); err != nil {
-		return err
+	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+		return osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) })
 	}
-	return osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) })
+	// Programs may run from the damaged one. It goes aside in one step and is deleted
+	// with the working folder, so that the others wait only for a moment.
+	return i.alone(ctx, useWait, i.Progress, func(ctx context.Context) error {
+		aside := filepath.Join(working, "old")
+		if err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(target, aside) }); err != nil {
+			return err
+		}
+		err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) })
+		if err != nil {
+			return errors.Join(err, os.Rename(aside, target))
+		}
+		return nil
+	})
 }
 
 // intact hashes every file of a pack. Files a program added are left out.

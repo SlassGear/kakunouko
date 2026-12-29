@@ -15,7 +15,12 @@ export interface EnvironmentProps {
   apps?: Record<string, string>;
   /** Log files for the diagnostics. */
   logs?: string[];
+  /** Only these parts, for an app that spreads them over several pages. */
+  sections?: SectionName[];
 }
+
+const all = ['components', 'locations', 'bundle', 'sources', 'usage', 'checkup'] as const;
+export type SectionName = typeof all[number];
 
 interface Shared extends Required<Pick<EnvironmentProps, 'env' | 'locale'>> {
   now: Snapshot; t: Translator; name(id: string): string;
@@ -41,8 +46,9 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
   const download = open.reduce((sum, s) => sum + s.download_bytes, 0);
   const running = now.task?.feature === feature.id;
   const problem = now.failure?.feature === feature.id ? now.failure.problem : null;
-  // Only a damaged file that the user put there needs a second yes.
-  const theirs = problem?.key === 'file.wrong' && problem.values?.component && problem.values.installed === false;
+  // Installing never replaces a damaged file. Repairing replaces ours; one that the user put there needs a second yes.
+  const wrong = problem?.key === 'file.wrong' && problem.values?.component;
+  const theirs = wrong && problem.values?.installed === false;
   return <div className="space-y-2">
     <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
@@ -53,12 +59,13 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
           {feature.note && <> · {pick(feature.note, locale)}</>}
         </p>
       </div>
-      {!running && (open.length > 0
+      {!running && (open.length > 0 && state !== 'damaged'
         ? <Button kind="primary" disabled={!!now.task} onClick={() => env.install(feature.id)}>{t(state === 'partial' ? 'resume' : download > 0 ? 'install' : 'verify')}</Button>
-        : state === 'ready' && <Button disabled={!!now.task} onClick={() => env.repair(feature.id)}>{t('repair')}</Button>)}
+        : (state === 'ready' || state === 'damaged') && <Button kind={state === 'damaged' ? 'primary' : undefined} disabled={!!now.task} onClick={() => env.repair(feature.id)}>{t('repair')}</Button>)}
     </div>
     <Outcome {...x} of={['install', 'repair']} feature={feature.id}>
       {!!theirs && <Button kind="danger" onClick={() => env.repair(feature.id, true)}>{t('replace')}</Button>}
+      {!!wrong && !theirs && state !== 'damaged' && <Button onClick={() => env.repair(feature.id)}>{t('repair')}</Button>}
     </Outcome>
     <details className="text-xs">
       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{t('details', { count: list.length })}</summary>
@@ -284,7 +291,7 @@ const order = { error: 0, warning: 1, ok: 2 };
 const marks = { error: '×', warning: '!', ok: '✓' };
 
 /** The whole “environment and models” page. Apps may put their own sections around it. */
-export function EnvironmentPage({ env, locale, names = {}, apps, logs }: EnvironmentProps) {
+export function EnvironmentPage({ env, locale, names = {}, apps, logs, sections = [...all] }: EnvironmentProps) {
   const now = useEnvironment(env);
   const t = useMemo(() => translator(locale), [locale]);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -293,16 +300,17 @@ export function EnvironmentPage({ env, locale, names = {}, apps, logs }: Environ
   const x: Shared = { env, locale, now, t, name: id => names[id] ? pick(names[id], locale) : id };
   if (problem) return <ProblemLine problem={problem} locale={locale}><Button onClick={load}>{t('retry')}</Button></ProblemLine>;
   if (!now.loaded) return <p className="text-sm text-muted-foreground">{t('starting')}</p>;
+  const on = (name: SectionName) => sections.includes(name);
   return <div className="text-foreground">
-    <Section title={t('components')}>{env.features.map(f => <FeatureRow key={f.id} {...x} feature={f} />)}</Section>
-    <Section title={t('locations')} note={t('shared')}>
+    {on('components') && <Section title={t('components')}>{env.features.map(f => <FeatureRow key={f.id} {...x} feature={f} />)}</Section>}
+    {on('locations') && <Section title={t('locations')} note={t('shared')}>
       <Place {...x} kind="models" title={t('models')} />
       <Place {...x} kind="components" title={t('packs')} />
       <Place {...x} kind="updates" title={t('updates')} />
-    </Section>
-    <Section title={t('bundle')} note={t('bundleNote')}><Bundles {...x} /></Section>
-    <Section title={t('sources')} note={t('sourcesNote')}><Sources {...x} /></Section>
-    <Section title={t('usage')} note={t('usageNote')}><Space {...x} apps={apps} /></Section>
-    <Section title={t('checkup')} note={t('checkupNote')}><Checkup {...x} logs={logs} /></Section>
+    </Section>}
+    {on('bundle') && <Section title={t('bundle')} note={t('bundleNote')}><Bundles {...x} /></Section>}
+    {on('sources') && <Section title={t('sources')} note={t('sourcesNote')}><Sources {...x} /></Section>}
+    {on('usage') && <Section title={t('usage')} note={t('usageNote')}><Space {...x} apps={apps} /></Section>}
+    {on('checkup') && <Section title={t('checkup')} note={t('checkupNote')}><Checkup {...x} logs={logs} /></Section>}
   </div>;
 }

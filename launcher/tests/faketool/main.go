@@ -1,0 +1,65 @@
+// Command faketool stands in for an SG tool in the tests of the launcher. It names itself
+// in the shared folder like a real one, and it can play its own Windows installer.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"time"
+)
+
+var version = "0.0.0" // set by the linker
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func main() {
+	self, err := os.Executable()
+	check(err)
+	if slices.Contains(os.Args, "/S") {
+		data, err := os.ReadFile(self)
+		check(err)
+		to := os.Getenv("FAKE_INSTALL_TO")
+		check(os.WriteFile(to, data, 0o755))
+		check(exec.Command(to).Start())
+		return
+	}
+	var config struct {
+		Kit, Lock, Log string
+		Stay           bool // until <program>.quit exists
+	}
+	data, err := os.ReadFile(self + ".json")
+	check(err)
+	check(json.Unmarshal(data, &config))
+
+	kit := exec.Command(config.Kit, "serve")
+	in, err := kit.StdinPipe()
+	check(err)
+	out, err := kit.StdoutPipe()
+	check(err)
+	check(kit.Start())
+	check(json.NewEncoder(in).Encode(map[string]any{"id": 1, "method": "hello",
+		"params": map[string]any{"protocol": 1, "lock": config.Lock, "version": version, "path": self}}))
+	answer, err := bufio.NewReader(out).ReadString('\n')
+	check(err)
+	check(in.Close())
+	check(kit.Wait())
+
+	log, err := os.OpenFile(config.Log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	check(err)
+	fmt.Fprintf(log, "%s args=%d appimage=%q %s", version, len(os.Args)-1, os.Getenv("APPIMAGE"), answer)
+	check(log.Close())
+	for until := time.Now().Add(time.Minute); config.Stay && time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		if os.Remove(self+".quit") == nil {
+			return
+		}
+	}
+}

@@ -38,10 +38,25 @@ export interface UpdaterOptions {
   keys: Record<string, string>;
   /** Folders with the installers, tried in order, each ending in `/`. */
   downloadBases: string[];
-  /** A reason not to restart now, e.g. a running render, or null. */
+  /** A reason not to restart now, e.g. a running render, or null. An exception ends the update. */
   busy(): Promise<string | null>;
   /** Ends the worker and its GPU processes: the installer cannot replace files they hold open. */
   shutdown(): Promise<void>;
+  /** Updates another tool instead of the running app; only for a launcher. `kit` must have opened that tool's lock. */
+  managed?: {
+    version(): string;
+    /** How that tool is installed, like `installTarget()`. */
+    target: string;
+    /**
+     * Puts the checked installer to work. This app goes on running. `sha512` (base64) is what
+     * `file` must be; a copy should be compared with it before it takes the tool's place.
+     * Whoever has to wait first asks `still()` afterwards: when it says no, nothing may be
+     * installed, and with `false` as the answer the updater waits and looks again.
+     */
+    install(file: string, sha512: string, still: () => Promise<boolean>): Promise<void | false>;
+    /** The program of that tool. Nothing is installed when it changed since the download. */
+    path?(): string;
+  };
 }
 
 export interface Updater {
@@ -53,6 +68,7 @@ export interface Updater {
   download(): Promise<UpdateState>;
   /** Ends the download or the wait for a quiet moment. */
   cancel(): void;
+  /** Installs nothing and checks again when the version changed since the download. */
   installAndRestart(): Promise<void>;
   previous(): Promise<{ version: string } | null>;
   /** Gets the previous version ready; installAndRestart() then goes back to it. */

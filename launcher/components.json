@@ -1,0 +1,18 @@
+{
+  "schema": "slassgear.components",
+  "schema_version": 1,
+  "app": "kakunouko-launcher",
+  "components": [
+    {
+      "id": "none",
+      "version": "1",
+      "platform": "any",
+      "kind": "model",
+      "license": "none",
+      "path": "kakunouko-launcher/none",
+      "files": [{ "name": "none", "size": 1, "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }],
+      "sources": [{ "type": "url", "base": "https://slassgear.com/" }]
+    }
+  ],
+  "features": [{ "id": "none", "components": ["none"] }]
+}

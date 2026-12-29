@@ -1,6 +1,6 @@
 // A tool in small: the test provides window.host, which calls the real program.
 import { createRoot } from 'react-dom/client';
-import { Environment, EnvironmentPage, UpdateNotice, UpdateSection, type Bridge, type Locale, type Progress, type Updates } from '../src';
+import { Environment, EnvironmentPage, UpdateNotice, UpdateSection, type Bridge, type Locale, type Progress, type SectionName, type Updates } from '../src';
 import './app.css';
 
 const host = window as unknown as {
@@ -39,6 +39,6 @@ document.documentElement.classList.toggle('dark', query.has('dark'));
 const env = new Environment(bridge, [{ id: 'all', title: { 'zh-CN': '图像生成', en: 'Image generation' } }]);
 createRoot(document.getElementById('root')!).render(<>
   <div className="mb-6"><UpdateNotice updates={updates} locale={locale} /></div>
-  <EnvironmentPage env={env} locale={locale} names={{ pack: { 'zh-CN': '运行环境', en: 'Runtime' }, model: { 'zh-CN': '主模型', en: 'Main model' } }} />
+  <EnvironmentPage env={env} locale={locale} sections={query.get('sections')?.split(',') as SectionName[] | undefined} names={{ pack: { 'zh-CN': '运行环境', en: 'Runtime' }, model: { 'zh-CN': '主模型', en: 'Main model' } }} />
   <UpdateSection updates={updates} version="1.0.0" locale={locale} />
 </>);

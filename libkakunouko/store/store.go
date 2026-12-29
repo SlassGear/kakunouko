@@ -43,7 +43,9 @@ type Store struct {
 	components                    []lock.Component // for this platform
 	fetcher                       *fetch.Fetcher
 
-	mu  sync.RWMutex // held for writing while files are taken away
+	// Held for writing while files are taken away, and only for moments by everyone else:
+	// what takes long relies on the locks between processes.
+	mu  sync.RWMutex
 	use *osfs.Lock
 }
 
