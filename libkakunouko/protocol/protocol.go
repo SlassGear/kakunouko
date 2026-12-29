@@ -206,6 +206,16 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 			return nil, err
 		}
 		return nil, st.ChooseFile(ctx, p.Component, p.Path)
+	case "model.fetch":
+		p, err := params[struct {
+			URLs         []string
+			Path, SHA256 string
+			Tokens       map[string]string
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.FetchModel(ctx, store.UserFile{URLs: p.URLs, Path: p.Path, SHA256: p.SHA256, Tokens: p.Tokens, Progress: progress})
 	case "mirrors.get":
 		return st.Mirrors()
 	case "mirrors.set":
