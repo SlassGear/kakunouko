@@ -56,6 +56,9 @@ func (s *Store) Install(ctx context.Context, feature string, o InstallOptions) e
 		return err
 	}
 	defer layout.Release()
+	if err := s.note(ctx); err != nil {
+		return err
+	}
 	for _, c := range list {
 		job.step++
 		if err := job.component(ctx, c); err != nil {
@@ -263,7 +266,7 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 	list := map[string]any{"schema_version": 1, "files": files}
 	if adopted != "" {
 		m.Stage("verify", "")
-		if ok, err := covers(ctx, adopted, top, true); err != nil {
+		if ok, err := covers(ctx, adopted, top, full, nil); err != nil {
 			return err
 		} else if err := osfs.WriteJSON(ctx, i.contentList(c), list); err != nil || ok {
 			return err

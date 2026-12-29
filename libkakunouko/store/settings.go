@@ -38,6 +38,9 @@ type place struct {
 	ID string `json:"id,omitempty"`
 	// untouched: the default folder before its first use.
 	untouched bool
+	// held: something was in this folder without a marker once, so when it is empty its
+	// disk is not connected.
+	held bool
 }
 
 func (p place) online() bool {
@@ -46,7 +49,7 @@ func (p place) online() bool {
 	}
 	if p.ID == "" {
 		info, err := os.Stat(p.Path)
-		return err == nil && info.IsDir()
+		return err == nil && info.IsDir() && !(p.held && empty(p.Path))
 	}
 	return readMarker(p.Path) == p.ID
 }
@@ -102,7 +105,7 @@ func (s *Store) file(name string) string { return filepath.Join(s.root, name) }
 // because tools with different versions share these files.
 func readFields(path string) (map[string]json.RawMessage, error) {
 	fields := map[string]json.RawMessage{}
-	data, err := os.ReadFile(path)
+	data, err := osfs.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fields, nil
 	}
@@ -142,11 +145,16 @@ func (s *Store) settings() (*settings, error) {
 	read("mirrors", &out.mirrors)
 	read("moving", &out.moving)
 	read("bundles", &out.bundles)
+	var held []string
+	read("held", &held)
 	for _, kind := range kinds {
 		var list []place
 		read(kind, &list)
 		if len(list) == 0 {
 			list = []place{{Path: s.defaults(kind), untouched: true}}
+		}
+		for i, p := range list {
+			list[i].held = p.ID == "" && slices.Contains(held, p.Path)
 		}
 		out.places[kind] = list
 	}
@@ -201,6 +209,18 @@ func (s *Store) change(ctx context.Context, edit func(*settings) error) error {
 	if delete(fields, "bundles"); len(value.bundles) > 0 {
 		put("bundles", value.bundles)
 	}
+	held := []string{}
+	for _, list := range value.places {
+		for _, p := range list {
+			if (p.held || p.news()) && p.ID == "" && !slices.Contains(held, p.Path) {
+				held = append(held, p.Path)
+			}
+		}
+	}
+	if delete(fields, "held"); len(held) > 0 {
+		slices.Sort(held)
+		put("held", held)
+	}
 	for _, kind := range kinds {
 		list := slices.DeleteFunc(slices.Clone(value.places[kind]), func(p place) bool { return p.untouched })
 		put(kind, list)
@@ -211,9 +231,60 @@ func (s *Store) change(ctx context.Context, edit func(*settings) error) error {
 	return osfs.WriteJSON(ctx, s.file("settings.json"), fields)
 }
 
+// news reports something in a folder without a marker that is not on record yet.
+func (p place) news() bool {
+	return p.ID == "" && !p.untouched && !p.held && holdsAny(p.Path)
+}
+
+// note keeps that on record while the disk is there.
+func (s *Store) note(ctx context.Context) error {
+	v, err := s.settings()
+	if err != nil {
+		return err
+	}
+	for _, list := range v.places {
+		if slices.ContainsFunc(list, place.news) {
+			return s.change(ctx, func(*settings) error { return nil })
+		}
+	}
+	return nil
+}
+
+func holdsAny(folder string) bool {
+	entries, err := os.ReadDir(folder)
+	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return !stray(e.Name()) })
+}
+
+func empty(folder string) bool {
+	entries, err := os.ReadDir(folder)
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return !stray(e.Name()) })
+}
+
+// stray names are left by systems in any folder, also in the mount point of a disk.
+func stray(name string) bool {
+	return strings.HasPrefix(name, ".") || slices.ContainsFunc([]string{"lost+found", "desktop.ini", "Thumbs.db", "System Volume Information", "$RECYCLE.BIN"},
+		func(s string) bool { return strings.EqualFold(s, name) })
+}
+
+// bundle returns the key of an imported bundle, however its folder is written.
+func (v *settings) bundle(folder string) (string, bool) {
+	for path := range v.bundles {
+		if same(path, folder) {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func (v *settings) forgetBundle(folder string) {
+	if path, ok := v.bundle(folder); ok {
+		delete(v.bundles, path)
+	}
+}
+
 func readMarker(folder string) string {
 	var m struct{ ID string }
-	data, err := os.ReadFile(filepath.Join(folder, markerName))
+	data, err := osfs.ReadFile(filepath.Join(folder, markerName))
 	if err != nil || json.Unmarshal(data, &m) != nil {
 		return ""
 	}
@@ -371,7 +442,7 @@ func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool,
 		}
 		v.places[kind] = first(p, v.places[kind], keep)
 		if kind == Models {
-			delete(v.bundles, folder) // From now on it gets more.
+			v.forgetBundle(folder) // From now on it gets more.
 		}
 		return nil
 	})
@@ -380,9 +451,10 @@ func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool,
 // known refuses a folder of ours whose disk is not connected: what is there now is an
 // empty mount point on another disk.
 func (v *settings) known(folder string) error {
+	end := real(folder)
 	for _, list := range v.places {
 		for _, p := range list {
-			if p.ID != "" && inside(p.Path, folder) && !p.online() {
+			if (p.ID != "" || p.held) && !p.online() && (inside(p.Path, folder) || inside(real(p.Path), end)) {
 				return offline(p.Path)
 			}
 		}
@@ -427,15 +499,23 @@ func (s *Store) ReadLocation(ctx context.Context, kind, folder string, progress 
 // imported one, and is nil for a folder that may hold anything.
 func (s *Store) alsoRead(ctx context.Context, folder string, bundle []string) error {
 	return s.change(ctx, func(v *settings) error {
+		n := slices.IndexFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) })
+		old, imported := v.bundle(folder)
+		if n >= 0 && imported && bundle != nil {
+			if p := &v.places[Models][n]; !p.online() { // Deleted and extracted again.
+				now, err := prepare(ctx, folder)
+				if err != nil {
+					now.ID = ""
+				}
+				*p = place{Path: p.Path, ID: now.ID}
+			}
+		}
 		if err := v.known(folder); err != nil {
 			return err
 		}
-		if n := slices.IndexFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }); n >= 0 {
-			path := v.places[Models][n].Path
-			if _, ok := v.bundles[path]; ok && bundle != nil {
-				v.bundles[path] = bundle
-			} else {
-				delete(v.bundles, path)
+		if n >= 0 {
+			if delete(v.bundles, old); imported && bundle != nil {
+				v.bundles[v.places[Models][n].Path] = bundle
 			}
 			return nil
 		}

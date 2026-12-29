@@ -100,6 +100,17 @@ func WhenAllowed(ctx context.Context, folder string, action func() error) error 
 	}
 }
 
+// ReadFile tries again for a moment: Windows refuses a file that is just being replaced.
+func ReadFile(path string) ([]byte, error) {
+	for i := 0; ; i++ {
+		data, err := os.ReadFile(path)
+		if err == nil || !Denied(err) || i == 10 {
+			return data, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // Existing returns the nearest parent of path that exists.
 func Existing(path string) string {
 	for {

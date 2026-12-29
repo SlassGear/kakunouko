@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -199,6 +200,23 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 	if err != nil {
 		return err
 	}
+	if from.ID == "" {
+		// Emptied by this move, it must not look like one whose disk is gone. One that
+		// cannot be written is not emptied either.
+		if p, err := prepare(ctx, from.Path); err == nil {
+			from = p
+			if err := s.change(ctx, func(v *settings) error {
+				for i := range v.places[kind] {
+					if v.places[kind][i].Path == p.Path {
+						v.places[kind][i] = p
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	m := &move{Store: s, kind: kind, from: from, to: target, contents: found}
 	if err := m.linkAhead(); err != nil {
 		return err
@@ -207,7 +225,15 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 	for _, u := range m.units {
 		total += u.size
 	}
-	if err := m.bring(ctx, meter(total), sameDisk(from.Path, to)); err != nil {
+	works := m.works()
+	for _, w := range works {
+		total += w.size
+	}
+	progress := meter(total)
+	if err := m.judge(ctx, works, progress); err != nil {
+		return err
+	}
+	if err := m.bring(ctx, progress, sameDisk(from.Path, to)); err != nil {
 		return osfs.WriteError(to, err)
 	}
 	return s.alone(ctx, 0, o.Progress, m.finish)
@@ -242,7 +268,8 @@ type unit struct {
 	there    os.FileInfo // the same content in the new folder
 	fresh    bool        // which this move has copied
 	replaces bool        // the new folder has a pack that lacks part of this one
-	waiting  bool        // for its place, under the working name
+	working  string      // where its copy is made
+	waiting  bool        // there, for its place
 	brought  bool        // to the new folder, by this move
 }
 
@@ -548,6 +575,16 @@ type move struct {
 	kind     string
 	from, to place
 	stayed   bool // something that was asked for
+	spares   map[string]work
+}
+
+// work has a working name in the old folder, and may be unfinished work on another thing.
+type work struct {
+	path string
+	info os.FileInfo
+	size int64
+	of   string      // what it is the beginning of, below the folder
+	real os.FileInfo // of that
 }
 
 func (m *move) paths(name string) (source, target string) {
@@ -575,6 +612,9 @@ func (m *move) linkAhead() error {
 			continue
 		}
 		err := osfs.MkdirAll(filepath.Dir(target))
+		if info, e := os.Lstat(filepath.Join(m.from.Path, l.to)); err == nil && e == nil && info.IsDir() {
+			err = osfs.MkdirAll(filepath.Join(m.to.Path, l.to)) // Windows makes other links for folders.
+		}
 		if err == nil {
 			err = osfs.Symlink(text, target)
 		}
@@ -603,8 +643,11 @@ func (m *move) bring(ctx context.Context, meter *fetch.Meter, near bool) error {
 			kept = append(kept, u)
 		}
 		if ok && u.there == nil {
-			_, target := m.paths(u.name)
-			missing += max(0, u.size-sizeIn(working(target))) // An earlier try is used or removed.
+			if err := m.place(ctx, &u, meter); err != nil {
+				return err
+			}
+			kept[len(kept)-1] = u
+			missing += max(0, u.size-sizeIn(u.working)) // An earlier try is used or removed.
 		}
 	}
 	m.units = kept
@@ -636,13 +679,13 @@ func (m *move) compare(ctx context.Context, u *unit, meter *fetch.Meter) (bool, 
 		return false, conflict(target)
 	}
 	if u.info == nil {
-		ok, err := covers(ctx, target, source, true)
+		ok, err := covers(ctx, target, source, full, nil)
 		if ok {
 			u.there = info
 			meter.Add(u.size)
 		} else if err == nil {
 			// What a move or removal left that ended early.
-			if u.replaces, err = covers(ctx, source, target, true); err == nil && !u.replaces {
+			if u.replaces, err = covers(ctx, source, target, full, nil); err == nil && !u.replaces {
 				err = conflict(target)
 			}
 		}
@@ -674,7 +717,12 @@ func (m *move) copy(ctx context.Context, u *unit, meter *fetch.Meter) error {
 	}
 	meter.Stage("copy", filepath.Base(u.name))
 	source, target := m.paths(u.name)
-	working := working(target)
+	if u.working == "" {
+		if err := m.place(ctx, u, meter); err != nil {
+			return err
+		}
+	}
+	working := u.working
 	if err := osfs.MkdirAll(filepath.Dir(target)); err != nil {
 		return err
 	}
@@ -711,8 +759,31 @@ func sizeIn(path string) (total int64) {
 	return total
 }
 
-func working(target string) string {
-	return filepath.Join(filepath.Dir(target), movingPrefix+filepath.Base(target))
+// place chooses the working name of a copy.
+func (m *move) place(ctx context.Context, u *unit, meter *fetch.Meter) (err error) {
+	source, target := m.paths(u.name)
+	u.working, err = working(ctx, source, target, "", meter)
+	return err
+}
+
+// working returns a name beside target that is free or holds the beginning of whole. What
+// else has such a name may be the only copy of something.
+func working(ctx context.Context, whole, target, except string, meter *fetch.Meter) (string, error) {
+	path := ""
+	for _, prefix := range []string{movingPrefix, movingPrefix + oldPrefix, movingPrefix + oldPrefix + oldPrefix} {
+		path = filepath.Join(filepath.Dir(target), prefix+filepath.Base(target))
+		if path == except {
+			continue
+		}
+		if !exists(path) {
+			return path, nil
+		}
+		meter.Stage("verify", filepath.Base(path))
+		if ok, err := covers(ctx, whole, path, begun, nil); ok || err != nil {
+			return path, err
+		}
+	}
+	return "", conflict(path)
 }
 
 func rename(ctx context.Context, from, to string) error {
@@ -739,7 +810,7 @@ func (m *move) finish(ctx context.Context) error {
 		v.settle() // of a move that ended early
 		v.places[m.kind] = first(m.to, v.places[m.kind], true)
 		if m.kind == Models {
-			delete(v.bundles, m.to.Path)
+			v.forgetBundle(m.to.Path)
 		}
 		v.moving[m.kind] = moving{m.from.Path, m.to.Path}
 		return nil
@@ -832,13 +903,13 @@ func (m *move) take(ctx context.Context, u *unit) error {
 		}
 	}
 	if u.waiting {
-		if ok, err := covers(ctx, working(target), source, false); err != nil {
+		if ok, err := covers(ctx, u.working, source, quick, nil); err != nil {
 			return err
 		} else if !ok {
 			m.stayed = true
-			return remove(ctx, working(target))
+			return remove(ctx, u.working)
 		}
-		if err := m.swap(ctx, working(target), target); err != nil {
+		if err := m.swap(ctx, u.working, target); err != nil {
 			return err
 		}
 	}
@@ -848,7 +919,7 @@ func (m *move) take(ctx context.Context, u *unit) error {
 		return nil
 	}
 	if u.info == nil {
-		if ok, err := covers(ctx, target, source, false); err != nil {
+		if ok, err := covers(ctx, target, source, quick, nil); err != nil {
 			return err
 		} else if !ok {
 			return m.leave(ctx, u, target)
@@ -896,7 +967,10 @@ func (m *move) rename(ctx context.Context, u *unit, source, target string) (bool
 
 // swap puts a pack in the place of one that lacks part of it.
 func (m *move) swap(ctx context.Context, from, target string) error {
-	aside := filepath.Join(filepath.Dir(target), movingPrefix+oldPrefix+filepath.Base(target))
+	aside, err := working(ctx, from, target, from, nil)
+	if err != nil {
+		return err
+	}
 	if err := remove(ctx, aside); err != nil {
 		return err
 	}
@@ -929,7 +1003,10 @@ func (m *move) leave(ctx context.Context, u *unit, target string) error {
 
 // discard removes a pack. Half of one must not look like a whole.
 func discard(ctx context.Context, folder string) error {
-	aside := working(folder)
+	aside, err := working(ctx, folder, folder, "", nil)
+	if err != nil {
+		return err
+	}
 	if err := remove(ctx, aside); err != nil {
 		return err
 	}
@@ -950,7 +1027,7 @@ func (m *move) remains(top string) (folders, rest []string, left bool) {
 		case err != nil:
 			left = true
 			return nil
-		case path != top && (m.spare(top, path) || m.kind == Components && packWork(d.Name()) && filepath.Dir(path) == top):
+		case path != top && (m.spare(path) || m.kind == Components && packWork(d.Name()) && filepath.Dir(path) == top):
 			rest = append(rest, path)
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -965,24 +1042,78 @@ func (m *move) remains(top string) (folders, rest []string, left bool) {
 	return folders, rest, left
 }
 
-// spare reports unfinished work. What has a working name is only that while the real
-// thing is there: a rename may have come back after a power cut.
-func (m *move) spare(top, path string) bool {
-	name, isWork := strings.CutPrefix(filepath.Base(path), movingPrefix)
-	if !isWork {
-		return unfinishedWork(filepath.Base(path))
+// works lists what has a working name in the old folder.
+func (m *move) works() (out []work) {
+	filepath.WalkDir(real(m.from.Path), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !strings.HasPrefix(d.Name(), movingPrefix) {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			out = append(out, work{path: path, info: info, size: sizeIn(path)})
+		}
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return out
+}
+
+// judge finds out which of them are only the beginning of what is there under the real
+// name. Anything else stays: a rename may have come back after a power cut, and then it is
+// the only copy. That takes as long as reading them, so it is done while others still work.
+func (m *move) judge(ctx context.Context, works []work, meter *fetch.Meter) error {
+	m.spares = map[string]work{}
+	top := real(m.from.Path)
+	for _, w := range works {
+		meter.Stage("verify", filepath.Base(w.path))
+		before := meter.Done()
+		folder, err := filepath.Rel(top, filepath.Dir(w.path))
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(filepath.Base(w.path), movingPrefix)
+		for old := true; old; name, old = strings.CutPrefix(name, oldPrefix) {
+			w.of = filepath.Join(folder, name)
+			source, target := m.paths(w.of)
+			for _, path := range []string{source, target} {
+				info, err := os.Lstat(path)
+				if err != nil {
+					continue
+				}
+				ok, err := covers(ctx, path, w.path, begun, meter)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if ok && err == nil {
+					w.real = info
+					m.spares[w.path] = w
+				}
+			}
+		}
+		meter.Add(w.size - (meter.Done() - before)) // It stops at the first difference.
 	}
-	rel, err := filepath.Rel(top, filepath.Dir(path))
-	if err != nil {
+	return nil
+}
+
+// spare reports unfinished work that nobody needs, if nothing changed since it was judged.
+func (m *move) spare(path string) bool {
+	if name := filepath.Base(path); !strings.HasPrefix(name, movingPrefix) {
+		return unfinishedWork(name)
+	}
+	w, ok := m.spares[path]
+	now, err := os.Lstat(path)
+	if !ok || err != nil || now.IsDir() != w.info.IsDir() || !now.IsDir() && !unchanged(w.info, now) {
 		return false
 	}
-	names := []string{name}
-	if old, ok := strings.CutPrefix(name, oldPrefix); ok && m.kind == Components {
-		names = append(names, old)
-	}
-	return slices.ContainsFunc(names, func(name string) bool {
-		source, target := m.paths(filepath.Join(rel, name))
-		return exists(source) || exists(target)
+	source, target := m.paths(w.of)
+	return slices.ContainsFunc([]string{source, target}, func(file string) bool {
+		if now.IsDir() {
+			ok, err := covers(context.Background(), file, path, begunQuick, nil)
+			return ok && err == nil
+		}
+		info, err := os.Lstat(file)
+		return err == nil && info.Mode().IsRegular() && alike(w.real, info)
 	})
 }
 
@@ -1063,9 +1194,18 @@ func alike(a, b os.FileInfo) bool {
 	return a.Size() == b.Size() && (coarse || a.ModTime().Equal(b.ModTime()))
 }
 
-// covers reports that everything in the folder part is in the folder whole as well. With
-// hash, size and time are not enough.
-func covers(ctx context.Context, whole, part string, hash bool) (bool, error) {
+// care is how files are compared.
+type care int
+
+const (
+	quick      care = iota // by size and time, by content where the time differs
+	full                   // by content
+	begun                  // by content, as far as the copy goes
+	begunQuick             // by size, after begun
+)
+
+// covers reports that everything in part, a folder or file, is in whole as well.
+func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (bool, error) {
 	differs := errors.New("differs")
 	err := filepath.WalkDir(part, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1097,13 +1237,14 @@ func covers(ctx context.Context, whole, part string, hash bool) (bool, error) {
 		if err != nil {
 			return err
 		}
-		if os.SameFile(mine, info) || mine.Size() != info.Size() {
+		partly := how == begun || how == begunQuick
+		if os.SameFile(mine, info) || mine.Size() > info.Size() || !partly && mine.Size() < info.Size() {
 			return differs
 		}
-		if !hash && alike(mine, info) {
+		if how == begunQuick || how == quick && alike(mine, info) {
 			return nil
 		}
-		ok, err := sameContent(ctx, path, other)
+		ok, err := startsWith(ctx, other, path, m)
 		if err == nil && !ok {
 			err = differs
 		}
@@ -1113,6 +1254,42 @@ func covers(ctx context.Context, whole, part string, hash bool) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// startsWith compares up to the end of part, or to the first difference.
+func startsWith(ctx context.Context, whole, part string, m *fetch.Meter) (bool, error) {
+	a, err := os.Open(whole)
+	if err != nil {
+		return false, err
+	}
+	defer a.Close()
+	b, err := os.Open(part)
+	if err != nil {
+		return false, err
+	}
+	defer b.Close()
+	x, y := make([]byte, 1<<20), make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		n, end := io.ReadFull(b, y)
+		if end != nil && end != io.EOF && end != io.ErrUnexpectedEOF {
+			return false, end
+		}
+		if _, err := io.ReadFull(a, x[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(x[:n], y[:n]) {
+			return false, nil
+		}
+		m.Add(int64(n))
+		if end != nil {
+			return true, nil
+		}
+	}
 }
 
 func sameContent(ctx context.Context, a, b string) (bool, error) {

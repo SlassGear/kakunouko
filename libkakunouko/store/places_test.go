@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +31,7 @@ func TestMoveKeepsTheOnlyCopyUnderAWorkingName(t *testing.T) {
 			for name := range m.want {
 				known = name // One that has the real thing beside it.
 			}
-			spare := put(t, filepath.Join(m.from, filepath.Dir(known), ".moving-"+filepath.Base(known)), "part")
+			spare := put(t, filepath.Join(m.from, filepath.Dir(known), ".moving-"+filepath.Base(known)), m.want[known][:1])
 			s := m.opened(t)
 			defer s.Close()
 			check(t, s.MoveLocation(ctx, kind, m.to, MoveOptions{Own: true}))
@@ -131,7 +132,11 @@ func TestChangingLocationsWhileAnotherToolDownloads(t *testing.T) {
 func TestFirstUsersOfTheDefaultFolderAgree(t *testing.T) {
 	w := newWorld(t)
 	stores := []*Store{w.open("one"), w.open("two"), w.open("three")}
-	for range 30 {
+	rounds := 30
+	if runtime.GOOS == "windows" {
+		rounds = 5 // Each file in use there costs half a second.
+	}
+	for range rounds {
 		check(t, os.RemoveAll(filepath.Join(w.home, "models")))
 		check(t, os.Remove(filepath.Join(w.home, "root", "settings.json")))
 		var all sync.WaitGroup
@@ -180,10 +185,10 @@ func TestMoveSeesFilesThatComeLast(t *testing.T) {
 	m := newMoved(t, Models)
 	s := m.opened(t)
 	defer s.Close()
-	late, n := filepath.Join(m.from, "late.bin"), 0
+	late := filepath.Join(m.from, "late.bin")
 	osfs.Before = func(change string, paths ...string) error {
 		if change == "replace" && filepath.Base(paths[0]) == "verified.json" {
-			if n++; n == 2 {
+			if left := tree(t, m.from); len(left) == 0 { // Looked at before, and found empty.
 				put(t, late, "late")
 			}
 		}

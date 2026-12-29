@@ -554,8 +554,8 @@ func awayDisk(program string) bool {
 		if u, err := user.Current(); err == nil && parts[0] == u.Username && len(parts) > 2 {
 			root = filepath.Join(root, parts[1])
 		}
-		entries, err := os.ReadDir(root)
-		return errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0
+		_, err = os.Stat(root)
+		return errors.Is(err, os.ErrNotExist) || empty(root)
 	}
 	return false
 }

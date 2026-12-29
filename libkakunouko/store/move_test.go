@@ -24,11 +24,12 @@ func put(t *testing.T, file, text string) string {
 
 func linkTo(t *testing.T, to, at string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("links need a privilege on Windows")
-	}
 	check(t, os.MkdirAll(filepath.Dir(at), 0o755))
-	check(t, os.Symlink(to, at))
+	if err := os.Symlink(to, at); err != nil && runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows: ", err)
+	} else {
+		check(t, err)
+	}
 }
 
 func holds(t *testing.T, file, text string) {
@@ -261,8 +262,9 @@ func TestMoveDoesNotTrustLeftovers(t *testing.T) {
 		holds(t, filepath.Join(m.to, "loras", "a.bin"), "a")
 		check(t, s.MoveLocation(ctx, Models, m.from, MoveOptions{Own: true})) // Without the rest.
 		m.found(t)
-		if exists(m.to) {
-			t.Errorf("left: %v", tree(t, m.to))
+		holds(t, old, "z") // Not from this file, so it is not ours to delete.
+		if left := tree(t, m.to); len(left) != 1 {
+			t.Errorf("left: %v", left)
 		}
 	})
 }

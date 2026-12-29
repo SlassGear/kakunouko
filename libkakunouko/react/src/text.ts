@@ -137,7 +137,7 @@ const table = {
   'error.location.fileTooLarge': ['这个磁盘的文件系统放不下单个 {limit} 以上的文件，请换成 NTFS 或 exFAT 磁盘。', 'This disk cannot hold files above {limit}. Use one with NTFS or exFAT.'],
   'error.location.nested': ['新位置和现在的位置不能互相包含。', 'The new folder and the current one must not be inside each other.'],
   'error.location.notWritable': ['{folder} 不能写入。', '{folder} cannot be written to.'],
-  'error.location.offline': ['{folder} 所在的磁盘没有连接。请重新连接，或另选位置。', 'The disk with {folder} is not connected. Connect it or choose another folder.'],
+  'error.location.offline': ['{folder} 所在的磁盘没有连接。请重新连接；如果文件夹已经删除，请另选位置，再点“不再读取其他文件夹”。', 'The disk with {folder} is not connected. Connect it. If the folder was deleted, choose another one, then “Stop reading the others”.'],
   'error.location.tooLong': ['路径太长，请选择 {limit} 个字符以内的位置。', 'The path is too long. Choose one of at most {limit} characters.'],
   'error.mirror.invalid': ['镜像地址不对：{address}', 'This mirror address is not valid: {address}'],
   'error.move.conflict': ['{path} 已经有不同的内容，没有覆盖。', '{path} already holds something else and was not overwritten.'],
