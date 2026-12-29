@@ -1,3 +1,7 @@
 /dist/
+/out/
+/libkakunouko/react/dist/
 node_modules/
 __pycache__/
+/libkakunouko/electron/index.cjs
+/libkakunouko/electron/THIRD_PARTY.txt

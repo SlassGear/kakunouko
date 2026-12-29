@@ -153,6 +153,10 @@ class Kit:
         """Folders by kind (models, components, updates). The first of each receives what is new."""
         return self.call("locations.get")
 
+    def check_location(self, kind, folder):
+        """Free space of `folder` and what a move there would take along. Fails when it cannot be used."""
+        return self.call("locations.check", kind=kind, path=os.path.abspath(folder))
+
     def set_location(self, kind, folder, *, keep=True):
         """Use `folder` for new content; with `keep` the folders used so far are still read."""
         self.call("locations.set", kind=kind, path=os.path.abspath(folder), keep=keep)
@@ -160,3 +164,32 @@ class Kit:
     def move_location(self, kind, folder, progress=None, cancelled=None, *, own=False):
         """Take the content along. The app must have stopped using it. `own` includes models the user put there."""
         self.call("locations.move", kind=kind, path=os.path.abspath(folder), own=own, progress=progress, cancelled=cancelled)
+
+    def inspect_bundle(self, path):
+        """What an offline bundle holds. `path` is its folder or the list inside it."""
+        return self.call("bundle.inspect", path=os.path.abspath(path))
+
+    def import_bundle(self, path, progress=None, cancelled=None, *, reference=False, model_folder=""):
+        """Install what is missing. With `reference` the models stay in the bundle. `model_folder` is the one the
+        user agreed to; when it changed since, nothing is copied."""
+        self.call("bundle.import", path=os.path.abspath(path), reference=reference, model_folder=os.fspath(model_folder),
+                  progress=progress, cancelled=cancelled)
+
+    def create_bundle(self, folder, features=(), progress=None, cancelled=None, *, platform="") -> Path:
+        return Path(self.call("bundle.create", folder=os.path.abspath(folder), features=list(features), platform=platform,
+                              progress=progress, cancelled=cancelled)["path"])
+
+    def usage(self):
+        """What takes space and which tools need it."""
+        return self.call("usage")
+
+    def clean(self, paths, progress=None, cancelled=None) -> int:
+        """Remove things that usage() calls removable, and return the bytes freed."""
+        return self.call("clean", paths=[os.fspath(p) for p in paths], progress=progress, cancelled=cancelled)["freed"]
+
+    def checkup(self, feature, cancelled=None):
+        return self.call("checkup", feature=feature, cancelled=cancelled)
+
+    def diagnostics(self, target, logs=()):
+        """Write a ZIP without names, home folders and keys. It is never sent anywhere."""
+        self.call("diagnostics", target=os.path.abspath(target), logs=[os.path.abspath(p) for p in logs])

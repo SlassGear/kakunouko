@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
@@ -31,6 +32,13 @@ const usage = `Usage:
   kakunouko locations                            where things are kept
   kakunouko locations set [--only] <kind> <folder>
   kakunouko locations move [--own] <kind> <folder>
+  kakunouko usage                                what takes space, and for which tools
+  kakunouko clean                                remove what no tool needs any more
+  kakunouko bundle inspect <folder>
+  kakunouko bundle import [--reference] <folder>
+  kakunouko bundle create [--platform p] <folder> [feature…]
+  kakunouko checkup [feature…]
+  kakunouko diagnostics <out.zip> [log…]
   kakunouko mirrors [--models url] [--packs url] [--reset]
   kakunouko lock check <components.json>
   kakunouko serve                                for apps: JSON lines on stdin and stdout
@@ -73,6 +81,8 @@ type cli struct {
 	json                      bool
 	app, lock                 string
 	replace, only, own, reset bool
+	reference                 bool
+	platform                  string
 	mirrors                   store.Mirrors
 }
 
@@ -85,6 +95,13 @@ var commands = []struct {
 	{[]string{"lock", "check"}, 1, 1, (*cli).checkLock},
 	{[]string{"locations", "set"}, 2, 2, (*cli).setLocation},
 	{[]string{"locations", "move"}, 2, 2, (*cli).moveLocation},
+	{[]string{"bundle", "inspect"}, 1, 1, (*cli).inspectBundle},
+	{[]string{"bundle", "import"}, 1, 1, (*cli).importBundle},
+	{[]string{"bundle", "create"}, 1, -1, (*cli).createBundle},
+	{[]string{"usage"}, 0, 0, (*cli).usage},
+	{[]string{"clean"}, 0, 0, (*cli).clean},
+	{[]string{"checkup"}, 0, -1, (*cli).checkup},
+	{[]string{"diagnostics"}, 1, -1, (*cli).diagnostics},
 	{[]string{"locations"}, 0, 0, (*cli).locations},
 	{[]string{"status"}, 0, -1, (*cli).status},
 	{[]string{"install"}, 0, -1, func(c *cli, ctx context.Context, a []string) error { return c.install(ctx, a, false) }},
@@ -112,6 +129,8 @@ func (c *cli) run(ctx context.Context, args []string) error {
 	flags.BoolVar(&c.only, "only", false, "")
 	flags.BoolVar(&c.own, "own", false, "")
 	flags.BoolVar(&c.reset, "reset", false, "")
+	flags.BoolVar(&c.reference, "reference", false, "")
+	flags.StringVar(&c.platform, "platform", "", "")
 	flags.StringVar(&c.mirrors.Models, "models", "", "")
 	flags.StringVar(&c.mirrors.Packs, "packs", "", "")
 	// Flags may stand anywhere, as in `locations set models /x --only`.
@@ -335,6 +354,142 @@ func (c *cli) changeLocation(ctx context.Context, args []string, change func(*st
 		return err
 	}
 	return c.locations(ctx, nil)
+}
+
+func (c *cli) usage(ctx context.Context, _ []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all, err := s.Usage()
+	if err != nil {
+		return err
+	}
+	return c.print(all, func() {
+		for _, u := range all {
+			who := strings.Join(u.Apps, ", ")
+			if u.Removable {
+				who = "removable"
+			}
+			fmt.Fprintf(c.out, "%9s  %s  (%s)\n", size(u.Size), u.Path, who)
+		}
+	})
+}
+
+func (c *cli) clean(ctx context.Context, _ []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all, err := s.Usage()
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, u := range all {
+		if u.Removable {
+			paths = append(paths, u.Path)
+		}
+	}
+	var freed int64
+	if len(paths) > 0 {
+		if freed, err = s.Clean(ctx, paths, c.progress); err != nil {
+			return err
+		}
+	}
+	return c.print(map[string]any{"removed": paths, "freed": freed}, func() {
+		for _, p := range paths {
+			fmt.Fprintln(c.out, "removed", p)
+		}
+		fmt.Fprintln(c.out, "freed", size(freed))
+	})
+}
+
+func (c *cli) inspectBundle(ctx context.Context, args []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	r, err := s.InspectBundle(args[0])
+	if err != nil {
+		return err
+	}
+	return c.print(r, func() {
+		for _, i := range r.Items {
+			state := "not in the bundle"
+			switch {
+			case i.Issue != nil:
+				state = i.Issue.Detail
+			case i.Included:
+				state = "included"
+			}
+			if i.Present {
+				state += ", already installed"
+			}
+			fmt.Fprintf(c.out, "%9s  %s: %s\n", size(i.Size), i.ID, state)
+		}
+	})
+}
+
+func (c *cli) importBundle(ctx context.Context, args []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.ImportBundle(ctx, args[0], store.ImportOptions{Reference: c.reference, Progress: c.progress}); err != nil {
+		return err
+	}
+	return c.status(ctx, nil)
+}
+
+func (c *cli) createBundle(ctx context.Context, args []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	path, err := s.CreateBundle(ctx, args[0], store.CreateOptions{Features: args[1:], Platform: c.platform, Progress: c.progress})
+	if err != nil {
+		return err
+	}
+	return c.print(map[string]string{"path": path}, func() { fmt.Fprintln(c.out, path) })
+}
+
+func (c *cli) checkup(ctx context.Context, names []string) error {
+	s, l, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all := map[string][]store.Finding{}
+	names = features(l, names)
+	for _, name := range names {
+		if all[name], err = s.Checkup(ctx, name); err != nil {
+			return err
+		}
+	}
+	return c.print(all, func() {
+		for _, name := range names {
+			fmt.Fprintln(c.out, name)
+			for _, f := range all[name] {
+				values, _ := json.Marshal(f.Values)
+				fmt.Fprintf(c.out, "  %-7s  %s  %s\n", f.Level, f.Key, values)
+			}
+		}
+	})
+}
+
+func (c *cli) diagnostics(ctx context.Context, args []string) error {
+	s, _, err := c.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.Diagnostics(ctx, args[0], args[1:], version)
 }
 
 func (c *cli) setMirrors(ctx context.Context, _ []string) error {

@@ -35,6 +35,49 @@ type unit struct {
 	info os.FileInfo
 }
 
+// Candidate describes a folder before the user decides to use it.
+type Candidate struct {
+	Path string `json:"path"`
+	Free *int64 `json:"free"`
+	// What a move from the current folder would take along, and, of models, what the
+	// user put there and stays unless asked for.
+	Installed int64 `json:"installed"`
+	Own       int64 `json:"own"`
+}
+
+// CheckLocation refuses folders that cannot be used and changes nothing.
+func (s *Store) CheckLocation(kind, folder string) (*Candidate, error) {
+	folder, err := s.checkFolder(kind, folder)
+	if err != nil {
+		return nil, err
+	}
+	value, err := s.settings()
+	if err != nil {
+		return nil, err
+	}
+	out := &Candidate{Path: folder}
+	if n, err := osfs.Free(folder); err == nil {
+		out.Free = &n
+	}
+	from := value.places[kind][0]
+	if _, err := os.Stat(from.Path); err != nil || !from.online() || same(from.Path, folder) {
+		return out, nil
+	}
+	size := func(own bool) (total int64, err error) {
+		units, err := s.units(kind, from.Path, own)
+		for _, u := range units {
+			total += u.size
+		}
+		return total, err
+	}
+	if out.Installed, err = size(false); err != nil || kind != Models {
+		return out, err
+	}
+	all, err := size(true)
+	out.Own = all - out.Installed
+	return out, err
+}
+
 // MoveLocation takes the content of one kind to another folder. The originals go last,
 // when every copy is verified and no other tool is using them. At every moment in
 // between, both folders together hold everything and both are read.
@@ -88,35 +131,41 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 		}
 	}
 
-	// Nobody may be reading what now goes away. Our own share of the lock must go first.
+	return s.alone(ctx, o.Progress, func(ctx context.Context) error {
+		if err := s.change(ctx, func(v *settings) error {
+			v.places[kind] = first(target, v.places[kind], true)
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, u := range units {
+			if err := s.take(ctx, kind, u, from.Path, to, near); err != nil {
+				return err
+			}
+		}
+		return s.forget(ctx, kind, from.Path)
+	})
+}
+
+// alone runs action once no other tool uses the shared files. Only the wait can be
+// cancelled: stopping between two files would gain nothing.
+func (s *Store) alone(ctx context.Context, progress func(fetch.Progress), action func(context.Context) error) error {
+	// Our own share of the lock must go first. Waiting may take as long as another tool
+	// runs, so status calls go on meanwhile.
 	s.mu.Lock()
 	s.use.Release()
 	s.mu.Unlock()
-	// This may take as long as another tool runs, so status calls must go on meanwhile.
-	alone, err := s.lock(ctx, "use", true, waiting)
+	l, err := s.lock(ctx, "use", true, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
-		alone.Release()
+		l.Release()
 		s.use, _ = s.lock(context.WithoutCancel(ctx), "use", false, nil)
 	}()
 	if err != nil {
 		return err
 	}
-	// From here on it finishes: stopping between two files would gain nothing.
-	ctx = context.WithoutCancel(ctx)
-	if err := s.change(ctx, func(v *settings) error {
-		v.places[kind] = first(target, v.places[kind], true)
-		return nil
-	}); err != nil {
-		return err
-	}
-	for _, u := range units {
-		if err := s.take(ctx, kind, u, from.Path, to, near); err != nil {
-			return err
-		}
-	}
-	return s.forget(ctx, kind, from.Path)
+	return action(context.WithoutCancel(ctx))
 }
 
 func inside(parent, child string) bool {

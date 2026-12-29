@@ -54,6 +54,11 @@ func TestLocationsAndMirrors(t *testing.T) {
 	if err != nil || !strings.Contains(out, "missing") {
 		t.Errorf("got %q, %v", out, err)
 	}
+	for _, args := range [][]string{{"usage"}, {"clean"}, {"usage", "--json"}, {"locations"}} {
+		if _, err := call(t, append(args, "--lock", example)...); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
 	if out, err := call(t, "--lock", example, "mirrors", "--packs", "https://example.com/x"); err != nil || !strings.Contains(out, "https://example.com/x/") {
 		t.Errorf("got %q, %v", out, err)
 	}

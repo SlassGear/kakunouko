@@ -216,6 +216,8 @@ type Status struct {
 	Path     string `json:"path,omitempty"`
 	Size     int64  `json:"size"`
 	Download int64  `json:"download_bytes"`
+	// Disk is the space an install needs, with what a pack unpacks to.
+	Disk int64 `json:"disk_bytes"`
 }
 
 // Status is quick: it compares sizes and receipts and never hashes gigabytes.
@@ -300,6 +302,10 @@ func (v *view) status(c lock.Component) Status {
 	}
 	if st.State == Missing && st.Download < st.Size {
 		st.State = Partial
+	}
+	st.Disk = st.Download
+	if c.Kind == lock.Pack {
+		st.Disk += unpackedSize(c)
 	}
 	return st
 }

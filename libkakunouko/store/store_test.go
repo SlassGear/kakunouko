@@ -418,6 +418,14 @@ func TestMove(t *testing.T) {
 		theirs := filepath.Join(w.home, "models", "theirs.bin")
 		check(t, os.WriteFile(theirs, []byte("mine"), 0o644))
 		packs, models := filepath.Join(w.home, "new", "packs"), filepath.Join(w.home, "new", "models")
+		seen, err := s.CheckLocation(Models, models)
+		check(t, err)
+		if seen.Installed != int64(len(weights)) || seen.Own != 4 || seen.Free == nil {
+			t.Errorf("before moving = %+v", seen)
+		}
+		if _, err := os.Lstat(models); err == nil {
+			t.Error("checking created the folder")
+		}
 		check(t, s.MoveLocation(ctx, Components, packs, MoveOptions{}))
 		check(t, s.MoveLocation(ctx, Models, models, MoveOptions{}))
 		pack, model := w.ready(s)

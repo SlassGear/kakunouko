@@ -5,11 +5,13 @@ package release
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -54,6 +56,13 @@ type Record struct {
 	Notes       Text            `json:"notes"`
 	Files       map[string]File `json:"files"`
 	Notices     []Notice        `json:"notices"`
+	// Previous is what a user can go back to when no older installer is kept.
+	Previous *Previous `json:"previous,omitempty"`
+}
+
+type Previous struct {
+	Version string          `json:"version"`
+	Files   map[string]File `json:"files"`
 }
 
 type Options struct {
@@ -96,7 +105,7 @@ func read(data []byte, opt Options) (*Record, error) {
 	if o["channel"] != opt.Channel {
 		return nil, errors.New("made for another channel")
 	}
-	r := &Record{App: opt.App, Channel: opt.Channel, Files: map[string]File{}, Notices: []Notice{}}
+	r := &Record{App: opt.App, Channel: opt.Channel, Notices: []Notice{}}
 	var ok bool
 	if r.Sequence, ok = strictjson.Positive(o["sequence"]); !ok {
 		return nil, errors.New("invalid sequence")
@@ -113,15 +122,16 @@ func read(data []byte, opt Options) (*Record, error) {
 	if r.Notes, err = readText(o["notes"], "notes"); err != nil {
 		return nil, err
 	}
-	files, ok := o["files"].(strictjson.Object)
-	if !ok {
-		return nil, errors.New("files are missing")
+	if r.Files, err = readFiles(o["files"]); err != nil {
+		return nil, err
 	}
-	for target, v := range files {
-		if !slices.Contains(targets, target) {
-			return nil, fmt.Errorf("unknown target %s", target)
+	if v, given := o["previous"]; given {
+		p, _ := v.(strictjson.Object)
+		r.Previous = &Previous{}
+		if r.Previous.Version, _ = p["version"].(string); !versionPattern.MatchString(r.Previous.Version) {
+			return nil, errors.New("invalid previous version")
 		}
-		if r.Files[target], err = readFile(v); err != nil {
+		if r.Previous.Files, err = readFiles(p["files"]); err != nil {
 			return nil, err
 		}
 	}
@@ -186,6 +196,25 @@ func readText(v any, where string) (Text, error) {
 		return nil, fmt.Errorf("%s needs zh-CN and en text", where)
 	}
 	return out, nil
+}
+
+func readFiles(v any) (map[string]File, error) {
+	o, ok := v.(strictjson.Object)
+	if !ok {
+		return nil, errors.New("files are missing")
+	}
+	files := map[string]File{}
+	for target, v := range o {
+		if !slices.Contains(targets, target) {
+			return nil, fmt.Errorf("unknown target %s", target)
+		}
+		f, err := readFile(v)
+		if err != nil {
+			return nil, err
+		}
+		files[target] = f
+	}
+	return files, nil
 }
 
 func readFile(v any) (f File, err error) {
@@ -262,4 +291,35 @@ func Compare(a, b string) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// Sign wraps a payload for publishing. It refuses one that Read would refuse.
+func Sign(payload []byte, keys map[string]ed25519.PrivateKey) ([]byte, error) {
+	e := signedRecord{Payload: base64.StdEncoding.EncodeToString(payload)}
+	public := map[string]ed25519.PublicKey{}
+	for id, key := range keys {
+		e.Signatures = append(e.Signatures, signature{id, base64.StdEncoding.EncodeToString(ed25519.Sign(key, payload))})
+		public[id] = key.Public().(ed25519.PublicKey)
+	}
+	slices.SortFunc(e.Signatures, func(a, b signature) int { return strings.Compare(a.Key, b.Key) })
+	data, err := json.MarshalIndent(e, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	var about struct{ App, Channel string }
+	if err := json.Unmarshal(payload, &about); err != nil {
+		return nil, err
+	}
+	_, err = Read(data, Options{Keys: public, App: about.App, Channel: about.Channel})
+	return append(data, '\n'), err
+}
+
+type signature struct {
+	Key       string `json:"key"`
+	Signature string `json:"signature"`
+}
+
+type signedRecord struct {
+	Payload    string      `json:"payload"`
+	Signatures []signature `json:"signatures"`
 }

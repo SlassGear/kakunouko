@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
@@ -38,9 +39,10 @@ type response struct {
 }
 
 type server struct {
-	program string
-	outMu   sync.Mutex
-	out     *json.Encoder
+	program    string
+	appVersion string // set by hello, before anything else runs
+	outMu      sync.Mutex
+	out        *json.Encoder
 
 	mu      sync.Mutex
 	store   *store.Store
@@ -214,6 +216,12 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 		return nil, st.SetMirrors(ctx, p)
 	case "locations.get":
 		return st.Locations()
+	case "locations.check":
+		p, err := params[struct{ Kind, Path string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.CheckLocation(p.Kind, p.Path)
 	case "locations.set":
 		p, err := params[struct {
 			Kind, Path string
@@ -232,6 +240,68 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 			return nil, err
 		}
 		return nil, st.MoveLocation(ctx, p.Kind, p.Path, store.MoveOptions{Own: p.Own, Progress: progress})
+	case "bundle.inspect":
+		p, err := params[struct{ Path string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.InspectBundle(p.Path)
+	case "bundle.import":
+		p, err := params[struct {
+			Path        string
+			ModelFolder string `json:"model_folder"`
+			Reference   bool
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.ImportBundle(ctx, p.Path, store.ImportOptions{Reference: p.Reference, ModelFolder: p.ModelFolder, Progress: progress})
+	case "bundle.create":
+		p, err := params[struct {
+			Folder, Platform string
+			Features         []string
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		path, err := st.CreateBundle(ctx, p.Folder, store.CreateOptions{Features: p.Features, Platform: p.Platform, Version: s.appVersion, Progress: progress})
+		return map[string]string{"path": path}, err
+	case "usage":
+		return st.Usage()
+	case "clean":
+		p, err := params[struct{ Paths []string }](r)
+		if err != nil {
+			return nil, err
+		}
+		freed, err := st.Clean(ctx, p.Paths, progress)
+		return map[string]int64{"freed": freed}, err
+	case "checkup":
+		p, err := params[struct{ Feature string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.Checkup(ctx, p.Feature)
+	case "diagnostics":
+		p, err := params[struct {
+			Target string
+			Logs   []string
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.Diagnostics(ctx, p.Target, p.Logs, s.program)
+	case "release.check":
+		p, err := params[struct {
+			URLs            []string
+			Keys            map[string]string
+			Channel, Target string
+			MaxAgeSeconds   int64 `json:"max_age_seconds"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return st.CheckRelease(ctx, store.ReleaseOptions{URLs: p.URLs, Keys: p.Keys, Channel: p.Channel, Target: p.Target,
+			Current: s.appVersion, MaxAge: time.Duration(p.MaxAgeSeconds) * time.Second})
 	}
 	return nil, fault.New("request.unknown", map[string]any{"method": r.Method}, "unknown method %s", r.Method)
 }
@@ -260,7 +330,7 @@ func (s *server) hello(ctx context.Context, r request) (any, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.store = st
+	s.store, s.appVersion = st, p.Version
 	s.mu.Unlock()
 	platform, _ := store.Platform()
 	return map[string]any{"protocol": Version, "version": s.program, "app": l.App, "platform": platform}, nil

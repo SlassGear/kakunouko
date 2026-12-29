@@ -1,0 +1,64 @@
+export interface Progress {
+  stage: 'download' | 'verify' | 'unpack' | 'copy' | 'waiting';
+  component?: string; file?: string; source?: string;
+  bytes_done: number; bytes_total: number; rate: number; step?: number; steps?: number;
+}
+
+export class KitError extends Error {
+  /** Stable, e.g. `disk.full`; apps translate it. */
+  key: string;
+  values: Record<string, unknown>;
+}
+
+export class Kit {
+  static open(options: { program: string; lock: string; version: string; appPath?: string }): Promise<Kit>;
+  readonly info: { app: string; platform: string; version: string; protocol: number };
+  call<T = unknown>(method: string, params?: object, options?: { progress?: (p: Progress) => void; signal?: AbortSignal }): Promise<T>;
+  close(): Promise<void>;
+}
+
+/** `steam` turns updates off; notices still work. */
+export type Channel = 'site' | 'steam';
+export type Text = { 'zh-CN': string; en: string; [locale: string]: string };
+
+export type UpdateState =
+  | { state: 'idle' | 'checking' | 'latest' }
+  | { state: 'available'; version: string; notes: Text; size: number; how: 'in-app' | 'download-page' }
+  | { state: 'downloading'; version: string; percent: number; rate: number }
+  | { state: 'ready' | 'installing'; version: string }
+  | { state: 'waiting'; version: string; reason: string }
+  | { state: 'failed'; key: string; detail: string; version?: string };
+
+export interface UpdaterOptions {
+  kit: Kit;
+  channel: Channel;
+  /** Copies of the signed record, tried in order. The signature decides, not the host. */
+  releaseUrls: string[];
+  /** Key id to base64 public key. */
+  keys: Record<string, string>;
+  /** Folders with the installers, tried in order, each ending in `/`. */
+  downloadBases: string[];
+  /** A reason not to restart now, e.g. a running render, or null. */
+  busy(): Promise<string | null>;
+  /** Ends the worker and its GPU processes: the installer cannot replace files they hold open. */
+  shutdown(): Promise<void>;
+}
+
+export interface Updater {
+  readonly state: UpdateState;
+  readonly notices: { id: string; level: 'info' | 'warning'; until: string; text: Text }[];
+  onChange(listener: (state: UpdateState) => void): () => void;
+  check(options?: { maxAgeSeconds?: number }): Promise<UpdateState>;
+  /** Only ever call this for a click of the user. */
+  download(): Promise<UpdateState>;
+  /** Ends the download or the wait for a quiet moment. */
+  cancel(): void;
+  installAndRestart(): Promise<void>;
+  previous(): Promise<{ version: string } | null>;
+  /** Gets the previous version ready; installAndRestart() then goes back to it. */
+  prepareGoBack(): Promise<UpdateState>;
+}
+
+export function createUpdater(options: UpdaterOptions): Updater;
+/** `windows-x64-nsis`, `linux-x64-appimage`, or '' when this copy cannot replace itself. */
+export function installTarget(): string;
