@@ -88,35 +88,41 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 		}
 	}
 
-	// Nobody may be reading what now goes away. Our own share of the lock must go first.
+	return s.alone(ctx, o.Progress, func(ctx context.Context) error {
+		if err := s.change(ctx, func(v *settings) error {
+			v.places[kind] = first(target, v.places[kind], true)
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, u := range units {
+			if err := s.take(ctx, kind, u, from.Path, to, near); err != nil {
+				return err
+			}
+		}
+		return s.forget(ctx, kind, from.Path)
+	})
+}
+
+// alone runs action once no other tool uses the shared files. Only the wait can be
+// cancelled: stopping between two files would gain nothing.
+func (s *Store) alone(ctx context.Context, progress func(fetch.Progress), action func(context.Context) error) error {
+	// Our own share of the lock must go first. Waiting may take as long as another tool
+	// runs, so status calls go on meanwhile.
 	s.mu.Lock()
 	s.use.Release()
 	s.mu.Unlock()
-	// This may take as long as another tool runs, so status calls must go on meanwhile.
-	alone, err := s.lock(ctx, "use", true, waiting)
+	l, err := s.lock(ctx, "use", true, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
-		alone.Release()
+		l.Release()
 		s.use, _ = s.lock(context.WithoutCancel(ctx), "use", false, nil)
 	}()
 	if err != nil {
 		return err
 	}
-	// From here on it finishes: stopping between two files would gain nothing.
-	ctx = context.WithoutCancel(ctx)
-	if err := s.change(ctx, func(v *settings) error {
-		v.places[kind] = first(target, v.places[kind], true)
-		return nil
-	}); err != nil {
-		return err
-	}
-	for _, u := range units {
-		if err := s.take(ctx, kind, u, from.Path, to, near); err != nil {
-			return err
-		}
-	}
-	return s.forget(ctx, kind, from.Path)
+	return action(context.WithoutCancel(ctx))
 }
 
 func inside(parent, child string) bool {

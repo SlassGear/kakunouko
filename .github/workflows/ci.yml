@@ -46,6 +46,35 @@ jobs:
       - name: Python client
         run: python -m unittest discover -s libkakunouko/python/tests
 
+  # Real installers: the app updates itself, restarts, goes back and restarts.
+  update:
+    name: update (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: libkakunouko/electron
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: libkakunouko/electron/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Update and go back
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:update
+
   # What an unsigned program meets on a user's computer. SmartScreen is not covered: it
   # judges downloads in a desktop session.
   defender:

@@ -150,11 +150,7 @@ func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view
 	if err != nil {
 		return err
 	}
-	unpacked := c.UnpackedSize
-	if unpacked == 0 {
-		unpacked = 2 * c.Size()
-	}
-	if err := osfs.NeedSpace(folder, st.Download+unpacked); err != nil {
+	if err := osfs.NeedSpace(folder, st.Download+unpackedSize(c)); err != nil {
 		return err
 	}
 	m := i.meter(c, c.Size())
@@ -186,6 +182,13 @@ func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view
 	}
 	// Only our own cache.
 	return os.RemoveAll(filepath.Join(folder, ".downloads", c.Digest()[:16]))
+}
+
+func unpackedSize(c lock.Component) int64 {
+	if c.UnpackedSize > 0 {
+		return c.UnpackedSize
+	}
+	return 2 * c.Size()
 }
 
 func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder string) error {

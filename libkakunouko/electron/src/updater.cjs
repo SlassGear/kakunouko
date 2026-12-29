@@ -1,0 +1,219 @@
+// Updates of the app itself. kakunouko decides from the signed record what may be
+// installed; electron-updater downloads that file, compares its SHA-512 and replaces
+// the app. Nothing is downloaded or installed without a click of the user.
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { createReadStream } = require('node:fs');
+const { app } = require('electron');
+const { AppImageUpdater, NsisUpdater, Provider, CancellationToken } = require('electron-updater');
+const { resolveFiles } = require('electron-updater/out/providers/Provider');
+
+const KEPT = 'installers.json';
+
+/** How this copy was installed: only these can replace themselves. */
+function installTarget() {
+  if (!app.isPackaged || process.arch !== 'x64') return '';
+  if (process.platform === 'win32') return 'windows-x64-nsis';
+  return process.platform === 'linux' && process.env.APPIMAGE ? 'linux-x64-appimage' : '';
+}
+
+/** Hands electron-updater the one file that the signed record named. */
+class Pinned extends Provider {
+  constructor(options, updater, runtime) {
+    super(runtime);
+    this.options = options;
+  }
+  async getLatestVersion() {
+    const { version, file } = this.options.offer;
+    return { version, files: [{ url: file.name, size: file.size, sha512: file.sha512 }], path: file.name, sha512: file.sha512 };
+  }
+  resolveFiles(info) {
+    return resolveFiles(info, new URL(this.options.base));
+  }
+}
+
+async function sha512(file) {
+  const hash = createHash('sha512');
+  for await (const block of createReadStream(file)) hash.update(block);
+  return hash.digest('base64');
+}
+
+/**
+ * See index.d.ts. `kit` is an open Kit; its `updates` folder, which the user can move,
+ * holds the downloads and the installers kept for going back.
+ */
+function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, shutdown, target = installTarget() }) {
+  if (channel === 'steam') target = '';
+  const listeners = new Set();
+  let state = { state: 'idle' }, offer = null, previous = null, notices = [], ready = null, stop = null, running = null;
+
+  const set = next => {
+    state = next;
+    for (const listener of listeners) listener(state);
+    return state;
+  };
+  const fail = error => set({ state: 'failed', key: error.key ?? 'update.failed', detail: String(error.message ?? error), version: offer?.version });
+  const visible = () => {
+    if (!offer) return { state: 'latest' };
+    return { state: 'available', version: offer.version, notes: offer.notes, size: offer.file?.size ?? 0, how: offer.file ? 'in-app' : 'download-page' };
+  };
+
+  async function folder() {
+    const [place] = (await kit.call('locations.get')).updates;
+    if (!place.connected) throw Object.assign(new Error(`${place.path} is not connected`), { key: 'location.offline' });
+    const dir = path.join(place.path, kit.info.app);
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  async function kept(dir) {
+    try {
+      const list = JSON.parse(await fs.readFile(path.join(dir, KEPT), 'utf8'));
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return []; // Only a convenience: the signed record can name the previous version too.
+    }
+  }
+
+  /** Keeps the installers of the version that runs now and of the next one. */
+  async function keep(dir, item, from) {
+    const target = path.join(dir, item.file.name);
+    if (from !== target) await fs.copyFile(from, target);
+    const old = await kept(dir);
+    const list = [item, ...old.filter(row => row.version !== item.version)];
+    const stay = list.filter(row => row === item || row.version === app.getVersion());
+    for (const row of list) {
+      if (!stay.includes(row) && row.file.name !== item.file.name) await fs.rm(path.join(dir, path.basename(row.file.name)), { force: true });
+    }
+    await fs.writeFile(path.join(dir, KEPT), JSON.stringify(stay, null, 2));
+  }
+
+  async function updaterFor(item, base, dir) {
+    const config = path.join(dir, 'app-update.yml');
+    // Without a publisher name, electron-updater relies on the SHA-512 alone: our
+    // installers have no code signature, but the record that names the hash is signed.
+    await fs.writeFile(config, 'updaterCacheDirName: cache\n');
+    const Updater = process.platform === 'win32' ? NsisUpdater : AppImageUpdater;
+    const updater = new Updater();
+    updater.app = Object.create(updater.app, { baseCachePath: { value: dir } });
+    updater.updateConfigPath = config; // Before the feed, which it would reset.
+    updater.setFeedURL({ provider: 'custom', updateProvider: Pinned, offer: item, base });
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = false;
+    updater.allowDowngrade = true; // Going back; kakunouko refuses replayed records.
+    updater.disableWebInstaller = true;
+    updater.logger = null;
+    updater.on('error', () => {}); // The same error rejects the call.
+    return updater;
+  }
+
+  async function fetch(item) {
+    const dir = await folder();
+    stop = new CancellationToken();
+    const token = stop;
+    const local = (await kept(dir)).find(row => row.version === item.version && row.file.sha512 === item.file.sha512);
+    const file = path.join(dir, path.basename(item.file.name));
+    if (local && await sha512(file).catch(() => '') === item.file.sha512) {
+      // electron-updater takes a file from here when its hash is right.
+      const pending = path.join(dir, 'cache', 'pending');
+      await fs.rm(pending, { recursive: true, force: true });
+      await fs.mkdir(pending, { recursive: true });
+      await fs.copyFile(file, path.join(pending, item.file.name));
+      await fs.writeFile(path.join(pending, 'update-info.json'),
+        JSON.stringify({ fileName: item.file.name, sha512: item.file.sha512, isAdminRightsRequired: false }));
+    }
+    let last;
+    for (const base of downloadBases) {
+      if (token.cancelled) break;
+      const updater = await updaterFor(item, base, dir);
+      updater.on('download-progress', p => set({ state: 'downloading', version: item.version, percent: Math.floor(p.percent), rate: Math.round(p.bytesPerSecond) }));
+      try {
+        await updater.checkForUpdates();
+        const [downloaded] = await updater.downloadUpdate(token);
+        await keep(dir, { version: item.version, file: item.file }, downloaded);
+        ready = { updater, version: item.version };
+        return set({ state: 'ready', version: item.version });
+      } catch (error) {
+        last = error;
+      }
+    }
+    if (token.cancelled) return set(visible());
+    throw last ?? new Error('No download address');
+  }
+
+  /** One download at a time; a second click joins the first. */
+  function start(item) {
+    running ??= (async () => {
+      try {
+        set({ state: 'downloading', version: item.version, percent: 0, rate: 0 });
+        return await fetch(item);
+      } catch (error) {
+        return fail(error);
+      } finally {
+        running = stop = null;
+      }
+    })();
+    return running;
+  }
+
+  return {
+    get state() { return state; },
+    get notices() { return notices; },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async check({ maxAgeSeconds = 0 } = {}) {
+      if (running || ready) return state;
+      set({ state: 'checking' });
+      try {
+        const info = await kit.call('release.check', { urls: releaseUrls, keys, channel, target, max_age_seconds: maxAgeSeconds });
+        notices = info.notices;
+        offer = channel === 'steam' ? null : info.update;
+        previous = info.previous;
+        return set(visible());
+      } catch (error) {
+        return fail(error);
+      }
+    },
+    async download() {
+      if (ready) return state;
+      if (!offer?.file) throw new Error('There is no update to download');
+      return start(offer);
+    },
+    cancel() {
+      stop?.cancel();
+      if (state.state === 'waiting') ready && set({ state: 'ready', version: ready.version });
+    },
+    async installAndRestart() {
+      if (!ready) throw new Error('No update is ready');
+      for (let reason; (reason = await busy()) !== null;) {
+        set({ state: 'waiting', version: ready.version, reason });
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (state.state !== 'waiting') return; // cancelled
+      }
+      set({ state: 'installing', version: ready.version });
+      await shutdown();
+      await kit.close(); // The installer replaces its program too.
+      ready.updater.quitAndInstall(true, true);
+    },
+    async previous() {
+      if (!target) return null;
+      const older = (await kept(await folder())).find(row => row.version !== app.getVersion() && row.version !== offer?.version);
+      const item = older ?? previous;
+      return item ? { version: item.version } : null;
+    },
+    /** Downloads or finds the previous version; installAndRestart() then goes back to it. */
+    async prepareGoBack() {
+      if (running) await running;
+      const wanted = await this.previous();
+      if (!wanted) throw new Error('There is no version to go back to');
+      ready = null;
+      const older = (await kept(await folder())).find(row => row.version === wanted.version);
+      return start(older ?? previous);
+    },
+  };
+}
+
+module.exports = { createUpdater, installTarget };

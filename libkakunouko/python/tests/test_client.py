@@ -141,6 +141,20 @@ class ClientTest(unittest.TestCase):
             kit.status("all")
         self.assertEqual(caught.exception.key, "kit.gone")
 
+    def test_bundle_and_housekeeping(self):
+        kit = self.kit()
+        listed = kit.create_bundle(self.home / "bundle")
+        self.assertTrue(listed.is_file())
+        self.files.clear()
+        self.assertTrue(kit.inspect_bundle(listed)["ready"])
+        kit.import_bundle(listed, reference=True)
+        self.assertTrue(kit.ready("all"))
+        self.assertEqual({tuple(row["apps"]) for row in kit.usage()}, {("test",)})
+        self.assertEqual(kit.clean([]), 0)
+        self.assertIn("component.ready", {row["key"] for row in kit.checkup("all")})
+        kit.diagnostics(self.home / "out.zip", [self.lock])
+        self.assertTrue((self.home / "out.zip").is_file())
+
     def test_errors_carry_keys(self):
         kit = self.kit()
         with self.assertRaises(KitError) as caught:

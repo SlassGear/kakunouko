@@ -119,6 +119,24 @@ func TestRefusesMalformedRecords(t *testing.T) {
 	}
 }
 
+func TestSignAndPrevious(t *testing.T) {
+	main, spare, opt := setup(t)
+	keys := map[string]ed25519.PrivateKey{"main": main.private, "spare": spare.private}
+	o := example(t)
+	o["previous"] = object{"version": "0.14.1", "files": o["files"]}
+	data, err := Sign(marshal(t, o), keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Read(data, opt); err != nil || r.Previous == nil || r.Previous.Version != "0.14.1" || len(r.Previous.Files) != 1 {
+		t.Errorf("got %+v, %v", r, err)
+	}
+	o["previous"] = object{"version": "x", "files": object{}}
+	if _, err := Sign(marshal(t, o), keys); err == nil {
+		t.Error("signed a record that no app would accept")
+	}
+}
+
 func TestOffersNewerVersionsAndCurrentNotices(t *testing.T) {
 	main, _, opt := setup(t)
 	r, err := Read(marshal(t, envelope(t, example(t), main, "main")), opt)
