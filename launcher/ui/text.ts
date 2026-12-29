@@ -67,7 +67,7 @@ const table = {
   'stage.copy': ['正在复制', 'Copying'],
   'stage.waiting': ['等待其他 SG 工具退出', 'Waiting for other SG tools to close'],
   'stage.closing.running': ['请关闭这个工具，之后自动安装', 'Close the tool and the installation starts'],
-  'stage.closing.task': ['等待这个工具的其他任务', 'Waiting for its other tasks'],
+  'stage.closing.task': ['等待其他任务完成', 'Waiting for other tasks'],
 
   theme: ['外观', 'Appearance'],
   'theme.system': ['跟随系统', 'Same as system'],

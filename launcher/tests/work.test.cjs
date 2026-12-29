@@ -3,6 +3,7 @@ const test = require('node:test');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { Sessions } = require('../lib/sessions.cjs');
 const { Tasks } = require('../lib/tasks.cjs');
+const { repairClosed } = require('../lib/tools.cjs');
 const { Updates } = require('../lib/updates.cjs');
 
 const failure = key => Object.assign(new Error(key), { key });
@@ -135,7 +136,7 @@ test('renewing lets calls in progress finish', async () => {
 });
 
 /** Updates around a kit's updater that only notes what it is asked. */
-function updates(own) {
+function updates(own, more = {}) {
   const tasks = new Tasks(), options = {}, holds = [];
   const it = new Updates({
     tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, shutdown: async () => {} },
@@ -144,6 +145,7 @@ function updates(own) {
       options[o.kit.info.app] = o;
       return { state: { state: 'ready' }, notices: [], onChange: () => () => {}, cancel() {}, download: async () => { holds.push('download'); return { state: 'ready' }; }, previous: async () => null };
     },
+    ...more,
   });
   return { it, tasks, options, holds };
 }
@@ -167,4 +169,48 @@ test('the folder of installers stays during a download', async () => {
   const { it, holds } = updates('launcher');
   await it.download('x');
   assert.deepEqual(holds, ['hold x', 'download', 'free x']);
+});
+
+test('an update waits for a move, and for a tool that is gone it fails', async () => {
+  let tool = { path: process.execPath, version: '1.0.0' };
+  const { it, tasks, options } = updates('launcher', { find: () => tool });
+  await it.get('x');
+  for (const name of ['repair', 'locations.move', 'clean']) {
+    const work = later(), task = tasks.run({ app: 'other', name }, () => work.promise);
+    await sleep(1);
+    assert.equal(await options.x.busy(), 'task', name);
+    work.end();
+    await task;
+  }
+  tool = undefined;
+  await assert.rejects(options.x.busy(), { key: 'tool.unknown' });
+});
+
+test('the tool is looked at again once its update has the folders for itself', async () => {
+  const gate = later(), asked = [];
+  const { it, options } = updates('launcher', { hold: async (_app, action) => { await gate.promise; return action(); } });
+  await it.get('x');
+  let open = false;
+  const done = options.x.managed.install('/none', '', async () => { asked.push('still'); return !open; });
+  await sleep(5);
+  assert.deepEqual(asked, []);
+  open = true;
+  gate.end();
+  assert.equal(await done, false);
+});
+
+test('a repair stops when the tool is opened before anything was replaced', async () => {
+  let open = false;
+  const run = steps => (signal, report) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(failure('cancelled')));
+    (async () => { for (const stage of steps) { report({ stage, component: 'a' }); await sleep(20); } resolve('done'); })();
+  });
+  const signal = new AbortController().signal, seen = [];
+  assert.equal(await repairClosed(async () => open, run(['verify', 'download', 'unpack']), signal, p => seen.push(p.stage)), 'done');
+  assert.deepEqual(seen, ['verify', 'download', 'unpack']);
+  await assert.rejects(repairClosed(async () => true, run([]), signal, () => {}), { key: 'store.inUse' });
+  await assert.rejects(repairClosed(async () => open, run(['verify', 'unpack', 'unpack', 'unpack']), signal, p => { open = p.stage === 'unpack'; }), { key: 'store.inUse' });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 5);
+  await assert.rejects(repairClosed(async () => false, run(['verify', 'verify']), stop.signal, () => {}), { key: 'cancelled' });
 });

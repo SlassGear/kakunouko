@@ -64,6 +64,36 @@ function isAppImage(file) {
   return head.subarray(8, 11).toString('latin1') === 'AI\x02';
 }
 
+/** The lists taken out for `app`, newest first. `shot` must not get those of `shot-rail`. */
+function listsOf(app, cache) {
+  if (!fs.existsSync(cache)) return [];
+  return fs.readdirSync(cache).filter(name => name.startsWith(`${app}-`) && /^\d+-\d+\.json$/.test(name.slice(app.length + 1)))
+    .map(name => path.join(cache, name)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+}
+const forgetLists = (app, cache) => listsOf(app, cache).forEach(file => fs.rmSync(file));
+
+/**
+ * The lists that say what must not be cleaned. A tool that was updated may not have run yet.
+ * What was never taken out had nothing installed from here.
+ */
+async function listsInReach(tools, cache) {
+  const all = await Promise.all(tools.map(tool => lockOf(tool, cache, { extract: false }).catch(() => (tool.connected ? null : listsOf(tool.app, cache)[0]))));
+  return all.filter(Boolean);
+}
+
+/** Removes what a killed launcher left behind. */
+function tidy(tools, cache) {
+  const names = fs.existsSync(cache) ? fs.readdirSync(cache).filter(name => name.startsWith('.unpack-')) : [];
+  for (const file of [...names.map(name => path.join(cache, name)), ...tools.map(tool => freshOf(tool.path))]) {
+    try {
+      fs.rmSync(file, { recursive: true, force: true });
+    } catch { /* The next start tries again. */ }
+  }
+}
+
+/** Where the next version of a program is put before it takes its place. */
+const freshOf = program => path.join(path.dirname(program), `.${path.basename(program)}.new`);
+
 /**
  * The tool's component lock. That of an AppImage is only in reach while the tool runs,
  * so it is taken out of the file once per version and kept in `cache`. That runs a part of
@@ -87,7 +117,7 @@ async function lockOf(tool, cache, { extract = true } = {}) {
       error => (error ? reject(problem('tool.lockMissing', String(error))) : resolve())));
     const file = path.join(temp, 'squashfs-root', inside);
     if (!fs.existsSync(file)) throw problem('tool.lockMissing', `${inside} is not in ${tool.path}`);
-    for (const old of fs.readdirSync(cache)) if (old.startsWith(`${tool.app}-`) && old.endsWith('.json')) fs.rmSync(path.join(cache, old));
+    forgetLists(tool.app, cache);
     fs.renameSync(file, kept);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
@@ -102,12 +132,15 @@ function featuresOf(lockFile, platform = process.platform === 'win32' ? 'windows
   return features.filter(f => f.components.every(id => here.has(id))).map(({ id, title }) => ({ id, title }));
 }
 
+/** Rows are quoted. Without one there is a sentence in the system's language; names may be garbled. */
+const listsAProgram = output => output.trimStart().startsWith('"');
+
 /** Looks for `program` among the processes of this user. Throws when there is no list. */
 async function inProcessList(program) {
   if (process.platform === 'win32') {
     const name = path.basename(program); // The path is not in this list; another program of that name counts too.
     const { stdout } = await promisify(execFile)('tasklist', ['/FO', 'CSV', '/NH', '/FI', `IMAGENAME eq ${name}`], { windowsHide: true, timeout: 20_000 });
-    return stdout.toLowerCase().includes(`"${name.toLowerCase()}"`);
+    return listsAProgram(stdout);
   }
   const real = fs.realpathSync(program);
   return fs.readdirSync('/proc').some(pid => {
@@ -131,6 +164,33 @@ async function isRunning(program, listed = inProcessList) {
   }
   // Not ours to write, which says nothing; or replaced while the old one goes on.
   return listed(program).catch(() => true);
+}
+
+/**
+ * Repairs only while the tool is closed: `run(signal, report)` is stopped when it is opened
+ * before the last step. It may use its runtime without an open kakunouko, which is all that
+ * the store can see.
+ */
+async function repairClosed(isOpen, run, signal, report) {
+  const inUse = () => problem('store.inUse', 'the tool is open');
+  if (await isOpen()) throw inUse();
+  const stop = new AbortController(), abort = () => stop.abort();
+  let opened = false, stage = '', looked = 0;
+  if (signal.aborted) abort();
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    return await run(stop.signal, progress => {
+      report(progress);
+      if (!['download', 'unpack'].includes(progress.stage) || progress.stage === stage && Date.now() - looked < 1000) return;
+      stage = progress.stage;
+      looked = Date.now();
+      isOpen().then(open => { if (open) { opened = true; abort(); } }, () => {});
+    });
+  } catch (error) {
+    throw opened ? inUse() : error;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 /** How the tool was installed, for updates: '' when it cannot be replaced. */
@@ -157,4 +217,4 @@ function cleanEnvironment(env = process.env) {
   return out;
 }
 
-module.exports = { problem, sharedRoot, awayDisk, listTools, lockOf, featuresOf, isRunning, targetOf, cleanEnvironment };
+module.exports = { problem, sharedRoot, awayDisk, listTools, lockOf, listsInReach, forgetLists, tidy, freshOf, featuresOf, listsAProgram, isRunning, repairClosed, targetOf, cleanEnvironment };

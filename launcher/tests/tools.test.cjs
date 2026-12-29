@@ -155,3 +155,39 @@ test('a program that cannot be opened for writing is looked up, and runs in doub
   assert.equal(await tools.isRunning(program, async () => { throw new Error('no list'); }), true);
   assert.equal(await tools.isRunning(path.join(temp, 'none')), false);
 });
+
+test('the lists that cleaning has to know', linux, async t => {
+  const cache = folder(t), program = write(path.join(cache, 'S.AppImage'), 'ELF     AI\u0002');
+  const { size, mtimeMs } = fs.statSync(program), now = `${size}-${Math.round(mtimeMs)}`;
+  const tool = (app, connected, lock = '/tmp/.mount_gone/resources/components.json') => ({ app, path: program, lock, connected });
+  const list = (name, age) => { write(path.join(cache, name), '{}'); fs.utimesSync(path.join(cache, name), 1e9 - age, 1e9 - age); return path.join(cache, name); };
+  const own = list('own.json', 0), shot = list(`shot-${now}.json`, 5), rail = list('shot-rail-1-2.json', 1);
+  list('shot-rail-1-1.json', 9);
+  assert.deepEqual(await tools.listsInReach([tool('shot', true), tool('shot-rail', false), tool('tar', true, own), tool('none', false)], cache), [shot, rail, own]);
+  assert.deepEqual(await tools.listsInReach([tool('shot-rail', true), tool('rail', false), tool('shot', false)], cache), [shot]); // Another file is there now.
+});
+
+test('taking out a list leaves those of a tool with a longer name', linux, async t => {
+  const real = process.env.APPIMAGE_FOR_TEST, cache = folder(t);
+  for (const name of ['shot-1-2.json', 'shot-rail-1-2.json']) write(path.join(cache, name), '{}');
+  if (!real) return tools.forgetLists('shot', cache), assert.deepEqual(fs.readdirSync(cache), ['shot-rail-1-2.json']);
+  await tools.lockOf({ app: 'shot', path: real, lock: '/tmp/.mount_gone/resources/components.json', connected: true }, cache);
+  assert.ok(fs.existsSync(path.join(cache, 'shot-rail-1-2.json')) && !fs.existsSync(path.join(cache, 'shot-1-2.json')));
+});
+
+test('tasklist prints a quoted row for a program, and a sentence in any language for none', () => {
+  assert.equal(tools.listsAProgram('"\ufffd\ufffd\ufffd.exe","4312","Console","1","92,120 K"\r\n'), true);
+  assert.equal(tools.listsAProgram('INFO: No tasks are running which match the specified criteria.\r\n'), false);
+  assert.equal(tools.listsAProgram('\ufffd\ufffd\u03e2: \u00fb\u043f\r\n'), false);
+});
+
+test('leftovers of a killed launcher go', t => {
+  const temp = folder(t), cache = path.join(temp, 'locks'), program = write(path.join(temp, 'tool/T.AppImage'));
+  write(path.join(cache, '.unpack-abc/squashfs-root/x'));
+  write(path.join(cache, 'x-1-2.json'));
+  write(path.join(temp, 'tool/.T.AppImage.new'));
+  write(path.join(temp, 'tool/.other.new'));
+  tools.tidy([{ path: program }, { path: path.join(temp, 'none/T') }], cache);
+  assert.deepEqual(fs.readdirSync(cache), ['x-1-2.json']);
+  assert.deepEqual(fs.readdirSync(path.dirname(program)).sort(), ['.other.new', 'T.AppImage']);
+});

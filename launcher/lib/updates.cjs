@@ -3,8 +3,8 @@ const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
-const path = require('node:path');
-const { problem, isRunning, targetOf } = require('./tools.cjs');
+const { ALONE } = require('./sessions.cjs');
+const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
 
 async function sha512Of(file) {
   const hash = createHash('sha512');
@@ -24,7 +24,7 @@ async function install(tool, file, sha512) {
     return;
   }
   // The name stays, so shortcuts go on working. The old file is replaced in one step.
-  const fresh = path.join(path.dirname(tool.path), `.${path.basename(tool.path)}.new`);
+  const fresh = freshOf(tool.path);
   try {
     await fs.copyFile(file, fresh);
     // The copy is what will run; the original is in a folder that other programs write to.
@@ -74,18 +74,23 @@ class Updates {
       kit, channel: 'site', releaseUrls, downloadBases: downloadBases.length ? downloadBases : ['https://kept.invalid/'], keys,
       busy: async () => {
         if (self) return this.tasks.active().some(t => t.app !== app || t.name !== 'install-update') ? 'task' : null;
-        if (this.tasks.active(app).some(t => t.name !== 'install-update')) return 'task';
-        return await isRunning(this.find(app).path) ? 'running' : null;
+        const tool = this.find(app);
+        if (!tool) throw problem('tool.unknown', `${app} is not installed any more`);
+        if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
+        return await isRunning(tool.path) ? 'running' : null;
       },
       shutdown: self ? this.own.shutdown : async () => {},
       managed: self ? undefined : {
         version: () => this.version(app),
         target: targetOf(this.find(app).path),
-        install: async (file, sha512) => {
+        path: () => this.find(app)?.path ?? '',
+        install: async (file, sha512, still) => {
           const tool = this.find(app), { version } = updater.state;
-          await this.hold(app, () => install(tool, file, sha512));
+          // Holding may have waited for a whole move.
+          if (await this.hold(app, async () => await still() && (await install(tool, file, sha512), true)) === false) return false;
           this.versions.set(app, { version, before: tool.version });
           await this.after(app);
+          return undefined;
         },
       },
     });

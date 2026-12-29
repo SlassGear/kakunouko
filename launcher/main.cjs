@@ -3,17 +3,16 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Kit, createUpdater } = require('./kit/index.cjs');
-const { Sessions } = require('./lib/sessions.cjs');
+const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Updates } = require('./lib/updates.cjs');
-const { problem, sharedRoot, listTools, lockOf, featuresOf, isRunning, cleanEnvironment } = require('./lib/tools.cjs');
+const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
 // Not the name of the program `kakunouko`: on Windows the two must not meet in one folder.
 const OWN = 'kakunouko-launcher';
 const SITE = 'https://slassgear.com/';
 const LOOKS = ['status', 'path', 'locations.get', 'locations.check', 'mirrors.get', 'mirrors.set', 'model.choose', 'bundle.inspect', 'usage'];
 const WORK = ['install', 'repair', 'locations.set', 'locations.move', 'bundle.import', 'bundle.create', 'clean', 'checkup', 'diagnostics'];
-const ALONE = ['repair', 'locations.move', 'clean'];
 const FRESH = 6 * 60 * 60; // Seconds for which an answer about updates is good.
 
 app.setName('Kakunouko');
@@ -57,12 +56,6 @@ function lockForUpdates(name) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(resource('components.json'), 'utf8')), app: name }));
   return file;
-}
-
-/** A tool that was updated may not have run yet, and only its list says what was installed for it. */
-async function listsInReach() {
-  const all = await Promise.all(tools.map(tool => lockOf(tool, locks(), { extract: false }).catch(() => null)));
-  return all.filter(Boolean); // Nothing was installed from here for a list that was never opened.
 }
 
 const tasks = new Tasks();
@@ -152,8 +145,8 @@ function serve() {
 
   handle('call', async (id, name, method, params) => {
     const stop = new AbortController();
-    const locks = ['usage', 'clean'].includes(method) ? await listsInReach() : undefined;
-    const run = (signal, report, more = { locks }) => sessions.call(name, method, { ...params, ...more }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
+    const lists = ['usage', 'clean'].includes(method) ? await listsInReach(tools, locks()) : undefined;
+    const run = (signal, report, more = { locks: lists }) => sessions.call(name, method, { ...params, ...more }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());
@@ -161,10 +154,9 @@ function serve() {
         return await run(stop.signal).catch(error => (method === 'usage' && error.key === 'lock.invalid' ? run(stop.signal, null, {}) : Promise.reject(error)));
       }
       if (!WORK.includes(method)) throw problem('request.unknown', method);
-      const result = tasks.run({ app: name, name: method, feature: params?.feature }, async (signal, report) => {
-        // It may use its runtime without an open kakunouko, which is all that the store can see.
-        if (method === 'repair' && await isRunning(find(name).path)) throw problem('store.inUse', `${name} is open`);
-        return ALONE.includes(method) ? sessions.alone(name, () => run(signal, report)) : run(signal, report);
+      const result = tasks.run({ app: name, name: method, feature: params?.feature }, (signal, report) => {
+        if (!ALONE.includes(method)) return run(signal, report);
+        return sessions.alone(name, () => (method === 'repair' ? repairClosed(async () => isRunning(find(name).path), run, signal, report) : run(signal, report)));
       });
       const task = tasks.list[0];
       calls.set(id, () => tasks.cancel(task.id));
@@ -230,6 +222,7 @@ else {
   app.whenReady().then(() => {
     nativeTheme.themeSource = readSettings().theme;
     watchTools();
+    tidy(tools, locks());
     serve();
     createWindow();
     for (const name of [OWN, ...tools.map(t => t.app)]) updates.check(name, FRESH)?.catch(() => {});

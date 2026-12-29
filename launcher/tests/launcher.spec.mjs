@@ -159,7 +159,7 @@ test('nothing is repaired below a tool that is open', async () => {
   const file = path.join(packs, readdirSync(packs).find(name => name.startsWith('runtime-pack-')), 'bin/tool'), good = readFileSync(file);
   writeFileSync(file, 'changed');
   await button('检查并修复').click();
-  await expect(region('运行环境与模型')).toContainText('请关闭它们后重试');
+  await expect(region('运行环境与模型')).toContainText('请关闭后重试');
   expect(readFileSync(file, 'utf8')).toBe('changed');
   rift.quit();
   await expect.poll(async () => {

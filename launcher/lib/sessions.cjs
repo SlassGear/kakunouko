@@ -1,6 +1,8 @@
 // One kakunouko process per tool, as a visitor: what a tool said about itself stays as it is.
 // An open process keeps other tools from moving shared folders, so idle ones are closed.
 const IDLE = 10_000;
+/** Tasks that replace, move or remove shared files. */
+const ALONE = ['repair', 'locations.move', 'clean'];
 
 class Sessions {
   /** `open(app)` resolves to a Kit. */
@@ -103,4 +105,4 @@ class Sessions {
   }
 }
 
-module.exports = { Sessions };
+module.exports = { Sessions, ALONE };
