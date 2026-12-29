@@ -1,0 +1,299 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/SlassGear/kakunouko/libkakunouko/fault"
+	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
+	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
+	"github.com/SlassGear/kakunouko/libkakunouko/lock"
+	"github.com/SlassGear/kakunouko/libkakunouko/unpack"
+)
+
+// Public mirrors that pass GitHub release files on, tried before GitHub itself, which
+// is slow or blocked in China.
+var githubMirrors = []string{"https://edgeone.gh-proxy.com/", "https://hk.gh-proxy.com/"}
+
+const (
+	huggingFace       = "https://huggingface.co/"
+	huggingFaceMirror = "https://hf-mirror.com/"
+)
+
+type InstallOptions struct {
+	// Repair hashes everything and fetches again what is damaged.
+	Repair bool
+	// Replace also overwrites damaged models that the user put there.
+	Replace  bool
+	Progress func(fetch.Progress)
+}
+
+type install struct {
+	*Store
+	InstallOptions
+	step, steps int
+}
+
+func (i *install) meter(c lock.Component, total int64) *fetch.Meter {
+	return fetch.NewMeter(i.Progress, fetch.Progress{Component: c.ID, BytesTotal: total, Step: i.step, Steps: i.steps})
+}
+
+// Install fetches what a feature is missing. Cancelling keeps what was downloaded.
+func (s *Store) Install(ctx context.Context, feature string, o InstallOptions) error {
+	list, err := s.app.Select(feature, s.platform)
+	if err != nil {
+		return err
+	}
+	job := &install{s, o, 0, len(list)}
+	layout, err := s.lock(ctx, "layout", false, func() { job.meter(lock.Component{}, 0).Stage("waiting", "") })
+	if err != nil {
+		return err
+	}
+	defer layout.Release()
+	for _, c := range list {
+		job.step++
+		if err := job.component(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *install) component(ctx context.Context, c lock.Component) error {
+	// One process at a time per component. The next one finds it ready.
+	l, err := i.lock(ctx, "component-"+c.Digest()[:32], true, func() { i.meter(c, 0).Stage("waiting", "") })
+	if err != nil {
+		return err
+	}
+	defer l.Release()
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	v, err := i.view()
+	if err != nil {
+		return err
+	}
+	st := v.status(c)
+	if st.State == Offline {
+		for _, p := range v.places[kindOf(c)] {
+			if !p.online() {
+				return offline(p.Path)
+			}
+		}
+		if chosen, ok := v.files[c.Files[0].SHA256]; ok {
+			return offline(chosen)
+		}
+	}
+	if c.Kind == lock.Model {
+		return i.model(ctx, c, st, v)
+	}
+	return i.pack(ctx, c, st, v)
+}
+
+func (i *install) model(ctx context.Context, c lock.Component, st Status, v *view) error {
+	f := c.Files[0]
+	if st.State == Unverified || st.State == Ready && i.Repair {
+		m := i.meter(c, f.Size)
+		m.Stage("verify", filepath.Base(st.Path))
+		err := fetch.Verify(ctx, st.Path, f, m)
+		if err == nil {
+			return i.record(ctx, st.Path, f.SHA256, v.verified[st.Path].Installed)
+		}
+		if !fetch.WrongContent(err) {
+			return err
+		}
+		st.State = Damaged
+	}
+	switch st.State {
+	case Ready:
+		return nil
+	case Damaged:
+		known := v.verified[st.Path]
+		if !i.Replace && !(i.Repair && known.Installed) {
+			return fault.New("file.wrong", map[string]any{"path": st.Path, "component": c.ID, "installed": known.Installed},
+				"%s is not the pinned version of %s", st.Path, c.ID)
+		}
+		if err := osfs.WhenAllowed(ctx, filepath.Dir(st.Path), func() error { return os.Remove(st.Path) }); err != nil {
+			return err
+		}
+	}
+	folder, err := i.receiving(ctx, Models)
+	if err != nil {
+		return err
+	}
+	if limit := osfs.MaxFile(folder); limit > 0 && f.Size > limit {
+		return fault.New("location.fileTooLarge", map[string]any{"folder": folder, "limit": limit}, "%s cannot hold %s", folder, f.Name)
+	}
+	path := downloadPath(folder, c, f)
+	if err := i.fetcher.File(ctx, i.urls(c, f, v.mirrors), path, f, i.meter(c, f.Size)); err != nil {
+		return err
+	}
+	return i.record(ctx, path, f.SHA256, true)
+}
+
+func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view) error {
+	if st.State == Ready {
+		if !i.Repair || st.Path == v.adopted[c.Folder()] {
+			return nil
+		}
+		ok, err := i.intact(ctx, c, st.Path)
+		if err != nil || ok {
+			return err
+		}
+	}
+	folder, err := i.receiving(ctx, Components)
+	if err != nil {
+		return err
+	}
+	unpacked := c.UnpackedSize
+	if unpacked == 0 {
+		unpacked = 2 * c.Size()
+	}
+	if err := osfs.NeedSpace(folder, st.Download+unpacked); err != nil {
+		return err
+	}
+	m := i.meter(c, c.Size())
+	var parts []string
+	for _, f := range c.Files {
+		path := downloadPath(folder, c, f)
+		parts = append(parts, path)
+		if _, err := os.Stat(path); err == nil {
+			m.Stage("verify", f.Name)
+			before := m.Done()
+			err := fetch.Verify(ctx, path, f, m)
+			if err == nil {
+				continue
+			}
+			if !fetch.WrongContent(err) {
+				return err
+			}
+			m.Add(before - m.Done())
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+		if err := i.fetcher.File(ctx, i.urls(c, f, v.mirrors), path, f, m); err != nil {
+			return err
+		}
+	}
+	if err := i.unpack(ctx, c, parts, folder); err != nil {
+		return err
+	}
+	// Only our own cache.
+	return os.RemoveAll(filepath.Join(folder, ".downloads", c.Digest()[:16]))
+}
+
+func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder string) error {
+	working := filepath.Join(folder, ".staging-"+c.Folder())
+	// We hold the lock, so anything here is left from a run that ended early.
+	if err := remove(ctx, working); err != nil {
+		return err
+	}
+	defer remove(context.WithoutCancel(ctx), working)
+	top := filepath.Join(working, "pack")
+	if err := os.MkdirAll(top, 0o755); err != nil {
+		return err
+	}
+	m := i.meter(c, c.Size())
+	m.Stage("unpack", "")
+	files, err := unpack.Extract(ctx, c.Format, parts, top, m)
+	if err != nil {
+		return err
+	}
+	if !complete(c, top) {
+		// Archives unpack either flat or inside one top-level folder.
+		entries, err := os.ReadDir(top)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 1 && entries[0].IsDir() {
+			name := entries[0].Name()
+			top = filepath.Join(top, name)
+			for n := range files {
+				files[n].Path = strings.TrimPrefix(files[n].Path, name+"/")
+			}
+		}
+		if !complete(c, top) {
+			return fault.New("pack.incomplete", map[string]any{"component": c.ID}, "%s lacks files it should have", c.ID)
+		}
+	}
+	if err := osfs.WriteJSON(ctx, filepath.Join(top, filesName), map[string]any{"schema_version": 1, "files": files}); err != nil {
+		return err
+	}
+	receipt := map[string]any{"schema_version": 1, "id": c.ID, "version": c.Version, "digest": c.Digest()}
+	if err := osfs.WriteJSON(ctx, filepath.Join(top, receiptName), receipt); err != nil {
+		return err
+	}
+	target := filepath.Join(folder, c.Folder())
+	if err := remove(ctx, target); err != nil {
+		return err
+	}
+	return osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) })
+}
+
+// intact hashes every file of a pack. Files a program added are left out.
+func (i *install) intact(ctx context.Context, c lock.Component, folder string) (bool, error) {
+	files, err := packFiles(folder)
+	if err != nil {
+		return false, nil // No usable list: install it again.
+	}
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	m := i.meter(c, total)
+	m.Stage("verify", "")
+	for _, f := range files {
+		err := fetch.Verify(ctx, filepath.Join(folder, filepath.FromSlash(f.Path)), lock.File{Size: f.Size, SHA256: f.SHA256}, m)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if fetch.WrongContent(err) || errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func remove(ctx context.Context, folder string) error {
+	return osfs.WhenAllowed(ctx, filepath.Dir(folder), func() error { return os.RemoveAll(folder) })
+}
+
+// urls lists where f can come from, in order. The hash decides what is accepted.
+func (s *Store) urls(c lock.Component, f lock.File, m Mirrors) []string {
+	if c.Kind == lock.Pack && m.Packs != "" {
+		return []string{m.Packs + url.PathEscape(f.Name)}
+	}
+	if c.Kind == lock.Model && m.Models != "" {
+		kind := "huggingface"
+		if u, err := url.Parse(m.Models); err == nil && strings.HasSuffix(u.Hostname(), "modelscope.cn") {
+			kind = "modelscope"
+		}
+		if n := slices.IndexFunc(c.Sources, func(s lock.Source) bool { return s.Type == kind }); n >= 0 {
+			src := c.Sources[n]
+			return []string{fmt.Sprintf("%s%s/resolve/%s/%s", m.Models, src.Repo, src.Revision, src.File)}
+		}
+	}
+	var out []string
+	for _, src := range c.Sources {
+		address := src.URL(f)
+		switch src.Type {
+		case "github":
+			for _, mirror := range githubMirrors {
+				out = append(out, mirror+address)
+			}
+		case "huggingface":
+			out = append(out, huggingFaceMirror+strings.TrimPrefix(address, huggingFace))
+		}
+		out = append(out, address)
+	}
+	return out
+}
