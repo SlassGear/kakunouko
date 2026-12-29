@@ -210,7 +210,28 @@ test('a repair stops when the tool is opened before anything was replaced', asyn
   assert.deepEqual(seen, ['verify', 'download', 'unpack']);
   await assert.rejects(repairClosed(async () => true, run([]), signal, () => {}), { key: 'store.inUse' });
   await assert.rejects(repairClosed(async () => open, run(['verify', 'unpack', 'unpack', 'unpack']), signal, p => { open = p.stage === 'unpack'; }), { key: 'store.inUse' });
+  open = false;
+  await assert.rejects(repairClosed(async () => open, run(['verify', 'verify']), signal, () => { open = true; }), { key: 'store.inUse' });
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 5);
   await assert.rejects(repairClosed(async () => false, run(['verify', 'verify']), stop.signal, () => {}), { key: 'cancelled' });
+});
+
+test('a cancel during the installation counts when the update has to wait again', async () => {
+  const again = later(), listeners = new Set();
+  let cancelled = 0;
+  const updater = {
+    state: { state: 'ready' }, notices: [], onChange: l => { listeners.add(l); return () => listeners.delete(l); },
+    set(state) { this.state = { state }; for (const l of listeners) l(this.state); },
+    cancel() { if (this.state.state === 'waiting') { cancelled++; this.set('ready'); } },
+    async installAndRestart() { this.set('installing'); await again.promise; this.set('waiting'); await sleep(5); if (this.state.state === 'waiting') this.set('idle'); },
+  };
+  const { it, tasks } = updates('launcher', { createUpdater: () => updater });
+  const done = it.installAndRestart('x');
+  await sleep(1);
+  it.cancel('x');
+  again.end();
+  await assert.rejects(done, { key: 'cancelled' });
+  assert.equal(cancelled, 1);
+  assert.equal(tasks.list[0].state, 'cancelled');
 });

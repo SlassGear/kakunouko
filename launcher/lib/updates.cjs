@@ -140,7 +140,11 @@ class Updates {
     if (this.tasks.active(app).some(t => t.name === 'install-update')) return undefined;
     return this.tasks.run({ app, name: 'install-update', queued: false }, async (signal, progress) => {
       signal.addEventListener('abort', () => updater.cancel(), { once: true });
-      const stop = updater.onChange(s => progress(s.state === 'waiting' ? { stage: 'closing', reason: s.reason, bytes_done: 0, bytes_total: 0, rate: 0 } : null));
+      const stop = updater.onChange(s => {
+        // Nothing stops an installation, but it may have to wait again.
+        if (s.state === 'waiting' && signal.aborted) updater.cancel();
+        else progress(s.state === 'waiting' ? { stage: 'closing', reason: s.reason, bytes_done: 0, bytes_total: 0, rate: 0 } : null);
+      });
       try {
         await updater.installAndRestart();
         const { state, key, detail } = updater.state;

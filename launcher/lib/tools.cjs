@@ -181,7 +181,7 @@ async function repairClosed(isOpen, run, signal, report) {
   try {
     return await run(stop.signal, progress => {
       report(progress);
-      if (!['download', 'unpack'].includes(progress.stage) || progress.stage === stage && Date.now() - looked < 1000) return;
+      if (!['verify', 'download', 'unpack'].includes(progress.stage) || progress.stage === stage && Date.now() - looked < 1000) return;
       stage = progress.stage;
       looked = Date.now();
       isOpen().then(open => { if (open) { opened = true; abort(); } }, () => {});
