@@ -50,7 +50,7 @@ jobs:
       - name: Build the oldest supported version
         shell: bash
         run: |
-          git worktree add "$RUNNER_TEMP/old" 2104c5d
+          git worktree add "$RUNNER_TEMP/old" v0.1.0
           cd "$RUNNER_TEMP/old"
           go build -o "$RUNNER_TEMP/old.exe" ./cmd/kakunouko
           echo "KAKUNOUKO_OLD=$(cygpath -m "$RUNNER_TEMP/old.exe" 2>/dev/null || echo "$RUNNER_TEMP/old.exe")" >> "$GITHUB_ENV"
