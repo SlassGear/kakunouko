@@ -88,7 +88,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | 方法 | 参数 |
 |---|---|
 | `status` | `feature` |
-| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入或改动过的模型。替换已安装的运行包要等其他打开的工具退出，等不到时报 `store.inUse` |
+| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入或改动过的模型。替换已安装的运行包要等其他打开的 `kakunouko` 退出，等不到时报 `store.inUse`。同一应用开着的第二个也算，所以修复前只留一个，例如先关掉 worker |
 | `path` | `component` |
 | `adopt` | `component`、`folder`：原地沿用旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |

@@ -153,23 +153,34 @@ func (s *Store) MoveLocation(ctx context.Context, kind, to string, o MoveOptions
 // component, which one of those tools may be waiting for.
 var useWait = 15 * time.Second
 
-// alone runs action once no other tool uses the shared files. Only the wait can be
+// alone runs action once no other open store uses the shared files. Only the wait can be
 // cancelled: stopping between two files would gain nothing. A limit of 0 is none; after
 // any other the error is store.inUse.
 func (s *Store) alone(ctx context.Context, limit time.Duration, progress func(fetch.Progress), action func(context.Context) error) error {
-	s.solo.Lock()
-	defer s.solo.Unlock()
-	// Our own share of the lock must go first. Waiting may take as long as another tool
-	// runs, so status calls go on meanwhile.
-	s.mu.Lock()
-	s.use.Release()
-	s.mu.Unlock()
 	wait, stop := ctx, func() {}
 	if limit > 0 {
 		wait, stop = context.WithTimeout(ctx, limit)
 	}
 	defer stop()
-	l, err := s.lock(wait, "use", true, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
+	failed := func(err error) error {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return fault.New("store.inUse", nil, "an open SlassGear tool may be using these files")
+		}
+		return err
+	}
+	waiting := func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") }
+	// Only one at a time gives up its share: two that both did would each find the files
+	// unused, while the other goes on using them.
+	turn, err := s.lock(wait, "alone", true, waiting)
+	if err != nil {
+		return failed(err)
+	}
+	defer turn.Release()
+	// Waiting may take as long as another tool runs, so status calls go on meanwhile.
+	s.mu.Lock()
+	s.use.Release()
+	s.mu.Unlock()
+	l, err := s.lock(wait, "use", true, waiting)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
@@ -177,10 +188,7 @@ func (s *Store) alone(ctx context.Context, limit time.Duration, progress func(fe
 		s.use, _ = s.lock(context.WithoutCancel(ctx), "use", false, nil)
 	}()
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return fault.New("store.inUse", nil, "another SlassGear tool that is open may be using these files")
-		}
-		return err
+		return failed(err)
 	}
 	return action(context.WithoutCancel(ctx))
 }

@@ -45,9 +45,8 @@ type Store struct {
 
 	// Held for writing while files are taken away, and only for moments by everyone else:
 	// what takes long relies on the locks between processes.
-	mu   sync.RWMutex
-	use  *osfs.Lock
-	solo sync.Mutex // one call of alone at a time
+	mu  sync.RWMutex
+	use *osfs.Lock
 }
 
 func Platform() (string, error) {

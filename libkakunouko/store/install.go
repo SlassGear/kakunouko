@@ -76,6 +76,7 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 	if err != nil {
 		return err
 	}
+	v.tidy(c)
 	st := v.status(c)
 	if st.State == Offline {
 		for _, p := range v.places[kindOf(c)] {
@@ -91,6 +92,33 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 		return i.model(ctx, c, st, v)
 	}
 	return i.pack(ctx, c, st, v)
+}
+
+// tidy cleans up after a run that was killed while it replaced a pack: the old one comes
+// back when nothing took its place, and goes once the pack is ready. The caller holds the
+// lock of the component. What cannot be done now is left for the next run.
+func (v *view) tidy(c lock.Component) {
+	if c.Kind != lock.Pack {
+		return
+	}
+	for _, p := range v.places[Components] {
+		if !p.online() {
+			continue
+		}
+		target, working := filepath.Join(p.Path, c.Folder()), stagingOf(p.Path, c)
+		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+			os.Rename(filepath.Join(working, asideName), target)
+		}
+		if state, _ := v.pack(c); state == Ready {
+			os.RemoveAll(working)
+		}
+	}
+}
+
+const asideName = "old"
+
+func stagingOf(folder string, c lock.Component) string {
+	return filepath.Join(folder, ".staging-"+c.Folder())
 }
 
 func (i *install) model(ctx context.Context, c lock.Component, st Status, v *view) error {
@@ -200,7 +228,7 @@ func unpackedSize(c lock.Component) int64 {
 }
 
 func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder string) error {
-	working := filepath.Join(folder, ".staging-"+c.Folder())
+	working := stagingOf(folder, c)
 	// We hold the lock, so anything here is left from a run that ended early.
 	if err := remove(ctx, working); err != nil {
 		return err
@@ -247,7 +275,7 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 	// Programs may run from the damaged one. It goes aside in one step and is deleted
 	// with the working folder, so that the others wait only for a moment.
 	return i.alone(ctx, useWait, i.Progress, func(ctx context.Context) error {
-		aside := filepath.Join(working, "old")
+		aside := filepath.Join(working, asideName)
 		if err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(target, aside) }); err != nil {
 			return err
 		}

@@ -58,6 +58,62 @@ func TestRepairLeavesAPackThatAnotherToolUses(t *testing.T) {
 	key(t, three.Install(ctx, "all", InstallOptions{Repair: true}), "store.inUse")
 }
 
+// Each of two tools that replace something has to wait for the other, which goes on using its packs.
+func TestTwoToolsReplacingAtOnceSpareEachOther(t *testing.T) {
+	old := useWait
+	useWait = 500 * time.Millisecond
+	defer func() { useWait = old }()
+	w := newWorld(t)
+	one, two := w.open("one"), w.open("two")
+	w.install(one, InstallOptions{})
+	pack, _ := w.ready(one)
+	file := breakPack(t, pack)
+	waiting, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		first := true
+		done <- two.alone(ctx, 3*time.Second, func(fetch.Progress) {
+			if first {
+				first = false
+				close(waiting)
+			}
+		}, func(context.Context) error { return nil })
+	}()
+	<-waiting
+	key(t, one.Install(ctx, "all", InstallOptions{Repair: true}), "store.inUse")
+	if got, _ := os.ReadFile(file); string(got) != "atad" {
+		t.Error("the pack was replaced below a tool that only waited for its turn")
+	}
+	key(t, <-done, "store.inUse")
+	two.Close()
+	w.install(one, InstallOptions{Repair: true})
+}
+
+func TestLeftoversOfAKilledRepair(t *testing.T) {
+	w := newWorld(t)
+	s := w.open("one")
+	w.install(s, InstallOptions{})
+	pack, _ := w.ready(s)
+	working := filepath.Join(filepath.Dir(pack), ".staging-"+filepath.Base(pack))
+	aside := filepath.Join(working, "old")
+
+	// Killed after the new one was in place.
+	check(t, os.MkdirAll(aside, 0o755))
+	check(t, os.WriteFile(filepath.Join(aside, "large"), weights, 0o644))
+	w.install(s, InstallOptions{})
+	if _, err := os.Stat(working); err == nil {
+		t.Error("the old copy stays for ever")
+	}
+
+	// Killed between the two steps: the old copy is all there is, and the server is away.
+	check(t, os.MkdirAll(working, 0o755))
+	check(t, os.Rename(pack, aside))
+	w.server.Close()
+	w.install(s, InstallOptions{})
+	if _, err := os.Stat(working); err == nil {
+		t.Error("the working folder stays")
+	}
+}
+
 // Status answers and another feature goes on downloading while a pack is replaced.
 func TestReplacingBesideADownloadOfTheSameTool(t *testing.T) {
 	w := newWorld(t)

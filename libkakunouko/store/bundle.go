@@ -215,6 +215,7 @@ func (i *install) fromBundle(ctx context.Context, c lock.Component, folder strin
 	if err != nil {
 		return err
 	}
+	v.tidy(c)
 	if st := v.status(c).State; st == Ready || st == Unverified {
 		return nil // Another tool was faster.
 	}
