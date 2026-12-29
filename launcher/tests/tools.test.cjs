@@ -105,10 +105,10 @@ test('which installs can be updated', t => {
 
 test('a running program is seen, and its file is replaced under the same name', linux, async t => {
   const temp = folder(t), program = path.join(temp, 'T.AppImage');
-  fs.copyFileSync('/usr/bin/sleep', program);
+  fs.copyFileSync('/bin/sh', program);
   fs.chmodSync(program, 0o755);
   assert.equal(await tools.isRunning(program), false);
-  const child = spawn(program, ['30'], { stdio: 'ignore' });
+  const child = spawn(program, ['-c', 'read _'], { stdio: ['pipe', 'ignore', 'ignore'] });
   await new Promise(resolve => child.once('spawn', resolve));
   assert.equal(await tools.isRunning(program), true);
   child.kill();
@@ -137,14 +137,14 @@ test('a running program is seen, and its file is replaced under the same name', 
 test('a program that cannot be opened for writing is looked up, and runs in doubt', linux, async t => {
   if (process.getuid() === 0) return;
   const temp = folder(t), program = path.join(temp, 'T.AppImage');
-  fs.copyFileSync('/usr/bin/sleep', program);
+  fs.copyFileSync('/bin/sh', program);
   fs.chmodSync(program, 0o555);
   assert.equal(await tools.isRunning(program), false);
-  const child = spawn(program, ['30'], { stdio: 'ignore' });
+  const child = spawn(program, ['-c', 'read _'], { stdio: ['pipe', 'ignore', 'ignore'] });
   await new Promise(resolve => child.once('spawn', resolve));
   assert.equal(await tools.isRunning(program), true);
   // Replaced below it: the new file is free, but the old program goes on.
-  fs.copyFileSync('/usr/bin/sleep', `${program}.new`);
+  fs.copyFileSync('/bin/sh', `${program}.new`);
   fs.chmodSync(`${program}.new`, 0o755);
   fs.renameSync(`${program}.new`, program);
   assert.equal(await tools.isRunning(program), true);
