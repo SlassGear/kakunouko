@@ -171,6 +171,7 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(new.ready("all"))
         self.assertEqual({tuple(row["apps"]) for row in new.usage()}, {("older", "test")})
         first.close()
+        archive = self.files["p.tar.gz"]
         self.files.clear()
         new.move_location("components", self.home / "new" / "components")
         new.move_location("models", self.home / "new" / "models")
@@ -185,6 +186,26 @@ class ClientTest(unittest.TestCase):
         self.addCleanup(new.close)
         self.assertTrue(new.path("model").is_relative_to(self.home / "back"))
         self.assertTrue(new.ready("all"))
+        # The older one is open and may run from the pack, so replacing it has to wait.
+        third = old()
+        damaged = new.path("pack") / "bin/tool"
+        damaged.write_bytes(b"slot")
+        self.files["p.tar.gz"] = archive
+        with self.assertRaises(KitError) as caught:
+            new.repair("all")
+        self.assertEqual(caught.exception.key, "store.inUse")
+        self.assertEqual(damaged.read_bytes(), b"slot")
+        # What it does itself takes no such lock. Neither gets stuck.
+        both = [threading.Thread(target=kit.install, args=("all",)) for kit in (new, third)]
+        for thread in both:
+            thread.start()
+        for thread in both:
+            thread.join(30)
+            self.assertFalse(thread.is_alive())
+        third.close()
+        new.repair("all")
+        self.assertEqual((new.path("pack") / "bin/tool").read_bytes(), b"tool")
+        self.assertTrue(old().ready("all"))
 
     def test_errors_carry_keys(self):
         kit = self.kit()

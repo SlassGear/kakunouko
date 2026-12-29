@@ -270,14 +270,15 @@ func TestRepair(t *testing.T) {
 		t.Errorf("states = %v", got)
 	}
 	key(t, s.Install(ctx, "all", InstallOptions{}), "file.wrong")
-	w.install(s, InstallOptions{Repair: true})
+	key(t, s.Install(ctx, "all", InstallOptions{Repair: true}), "file.wrong") // Somebody wrote it.
+	w.install(s, InstallOptions{Repair: true, Replace: true})
 
 	check(t, os.Remove(filepath.Join(pack, "bin", "tool")))
 	check(t, os.Truncate(model, 10))
 	if got := states(t, s); got != [2]State{Damaged, Damaged} {
 		t.Errorf("states = %v", got)
 	}
-	w.install(s, InstallOptions{Repair: true})
+	w.install(s, InstallOptions{Repair: true, Replace: true})
 }
 
 func TestModelsOfTheUser(t *testing.T) {

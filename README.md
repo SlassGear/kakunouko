@@ -37,7 +37,7 @@ go build ./cmd/kakunouko
 - `sources`：按顺序尝试。只决定从哪里下载，内容由大小和 SHA-256 决定。GitHub 的国内镜像、HF-Mirror 由 libkakunouko 统一加，不写进清单。
 - `huggingface` 的 `revision` 必须是提交号，不能是 `main`。
 - `adopt`：旧版安装留下的凭据。对得上就原地沿用，不重新下载。
-- `features`：界面上的一项功能需要哪些组件。
+- `features`：界面上的一项功能需要哪些组件；可选的 `title`（`zh-CN` 和 `en`）供启动器显示。`v0.1.0` 不认识 `title`。
 - 不认识的字段直接报错。
 
 - `unpacked_size`：可选，解压后的大小，用于检查空间；不写时按压缩包的两倍估计。
@@ -88,7 +88,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | 方法 | 参数 |
 |---|---|
 | `status` | `feature` |
-| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入的损坏模型 |
+| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入或改动过的模型。替换已安装的运行包要等其他打开的工具退出，等不到时报 `store.inUse` |
 | `path` | `component` |
 | `adopt` | `component`、`folder`：原地沿用旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |
@@ -101,8 +101,8 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | `bundle.inspect` | `path`：离线包的文件夹 |
 | `bundle.import` | `path`、`model_folder`（用户确认过的位置）、`reference`（模型留在离线包里直接使用） |
 | `bundle.create` | `folder`、`features`、`platform` |
-| `usage` | |
-| `clean` | `paths`：只删除由 kakunouko 安装且没有工具需要的内容 |
+| `usage` | `locks`（可选）：其他已安装工具的组件清单，它们的新版本可能还没有启动过 |
+| `clean` | `paths`、`locks`（同上）：只删除由 kakunouko 安装且没有工具需要的内容 |
 | `checkup` | `feature` |
 | `diagnostics` | `target`、`logs`：隐去用户名、路径和密钥的 ZIP |
 | `release.check` | `urls`、`keys`、`channel`、`target`、`max_age_seconds`；`current`（可选，替别的工具检查时写它的版本） |
@@ -134,6 +134,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 - 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。工具至少要自己打开过一次。
 - 列出其他 SG 工具，管理共用的模型、存放位置和磁盘占用；安装、修复、更新和搬移都在一个任务列表里依次进行。
+- 修复一个工具的内容前要先关闭它。功能的名称取自工具自己的组件清单。
 - 下载、校验、更新都由 `kakunouko` 和上面的客户端完成，和工具自己做没有区别，两边同时安装同一项也只下载一次。
 - 更新地址和公钥写在 `launcher/releases.json`：`{"<工具>": {"releaseUrls": [], "downloadBases": [], "keys": {}}}`，启动器自己用 `kakunouko-launcher`。没有写的不检查更新，只给出官网链接；现在是空的。
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,31 +118,27 @@ test('install, cancel, continue, move and clean', async t => {
   await button('检查并修复').waitFor();
   assert.equal(await page.getByRole('alert').count(), 0);
 
-  // Damage what we installed: the check finds it and fetches it again.
+  // A bad disk damages what we installed without touching its time: that is fetched again.
   const model = path.join(it.home, 'models/sub/m.bin');
-  const bytes = readFileSync(model);
+  const bytes = readFileSync(model), time = path.join(it.home, 'time');
+  execFileSync('touch', ['-r', model, time]); // Node would round it.
   bytes[5] ^= 1;
   writeFileSync(model, bytes);
+  execFileSync('touch', ['-r', time, model]);
   await button('检查并修复').click();
   await button('取消').waitFor({ state: 'detached' });
   await button('检查并修复').waitFor();
   assert.deepEqual(readFileSync(model), files['m.bin']);
 
-  // The size shows this one without a check; a file changed later is found while installing.
+  // Written since: it may be the user's own, so it takes a second yes.
   writeFileSync(model, bytes.subarray(0, 1000));
   await page.reload();
   await page.getByText('已损坏').first().waitFor();
   assert.equal(await button('安装').count(), 0);
   await button('检查并修复').click();
-  await page.getByText('已损坏').first().waitFor({ state: 'detached' });
-  await button('取消').waitFor({ state: 'detached' });
-  assert.deepEqual(readFileSync(model), files['m.bin']);
-  writeFileSync(model, bytes);
-  utimesSync(model, new Date(), new Date(Date.now() + 3_600_000));
-  await page.reload();
-  await button('校验').click();
   await page.getByText('的内容不对').waitFor();
-  await button('检查并修复').click();
+  assert.equal(statSync(model).size, 1000);
+  await button('用下载的文件替换').click();
   await page.getByText('的内容不对').waitFor({ state: 'detached' });
   await button('取消').waitFor({ state: 'detached' });
   await button('检查并修复').waitFor();

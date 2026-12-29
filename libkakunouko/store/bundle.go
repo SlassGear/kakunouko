@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -210,8 +211,6 @@ func (i *install) fromBundle(ctx context.Context, c lock.Component, folder strin
 		return err
 	}
 	defer l.Release()
-	i.mu.RLock()
-	defer i.mu.RUnlock()
 	v, err := i.view()
 	if err != nil {
 		return err
@@ -413,19 +412,20 @@ type Usage struct {
 	need      string
 }
 
-// Usage lists packs and known models in all connected folders.
-func (s *Store) Usage() ([]Usage, error) {
+// Usage lists packs and known models in all connected folders. locks are component locks
+// of installed tools that may not have run yet, so nothing else says what they need.
+func (s *Store) Usage(locks ...string) ([]Usage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.usage()
+	return s.usage(locks)
 }
 
-func (s *Store) usage() ([]Usage, error) {
+func (s *Store) usage(locks []string) ([]Usage, error) {
 	v, err := s.view()
 	if err != nil {
 		return nil, err
 	}
-	users, err := s.users()
+	users, err := s.users(locks)
 	if err != nil {
 		return nil, err
 	}
@@ -473,8 +473,27 @@ func (s *Store) usage() ([]Usage, error) {
 }
 
 // users maps what is needed to the apps that need it.
-func (s *Store) users() (map[string][]string, error) {
+func (s *Store) users(locks []string) (map[string][]string, error) {
 	out := map[string][]string{}
+	add := func(app, need string) {
+		if !slices.Contains(out[need], app) {
+			out[need] = append(out[need], app)
+		}
+	}
+	current := func(app string, l *lock.Lock) {
+		for _, c := range l.Components {
+			if c.Platform == s.platform || c.Platform == lock.Any {
+				add(app, need(c))
+			}
+		}
+	}
+	for _, path := range locks {
+		l, err := lock.Load(path)
+		if err != nil {
+			return nil, fault.New("lock.invalid", map[string]any{"file": path}, "%w", err)
+		}
+		current(l.App, l)
+	}
 	files, err := filepath.Glob(filepath.Join(s.root, "apps", "*.json"))
 	if err != nil {
 		return nil, err
@@ -485,9 +504,9 @@ func (s *Store) users() (map[string][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		var app, path string
+		var app, path, list string
 		var versions []appVersion
-		for name, into := range map[string]any{"app": &app, "path": &path, "versions": &versions} {
+		for name, into := range map[string]any{"app": &app, "path": &path, "lock": &list, "versions": &versions} {
 			if raw, ok := fields[name]; ok {
 				if err := json.Unmarshal(raw, into); err != nil {
 					return nil, fault.New("store.damaged", map[string]any{"file": file}, "%s: %w", file, err)
@@ -499,36 +518,59 @@ func (s *Store) users() (map[string][]string, error) {
 		}
 		for _, v := range versions {
 			for _, need := range v.Needs {
-				if !slices.Contains(out[need], app) {
-					out[need] = append(out[need], app)
-				}
+				add(app, need)
 			}
+		}
+		// An update may be in place that has not run yet. Without a list here, e.g. inside an
+		// AppImage that is closed, or one of a later format, the versions above have to do.
+		if l, err := lock.Load(list); err == nil {
+			current(app, l)
 		}
 	}
 	return out, nil
 }
 
 // gone tells an uninstalled program from one on a disk that is not connected: then the
-// folders above it are missing too.
+// folders above it are missing too, or its mount point is missing or empty.
 func gone(program string) bool {
-	if _, err := os.Stat(program); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(program); !errors.Is(err, os.ErrNotExist) || awayDisk(program) {
 		return false
 	}
 	_, err := os.Stat(filepath.Dir(filepath.Dir(program)))
 	return err == nil
 }
 
+// diskBases hold the mount points of disks that come and go.
+var diskBases = []string{"/mnt", "/media", "/run/media"}
+
+func awayDisk(program string) bool {
+	for _, base := range diskBases {
+		rel, err := filepath.Rel(base, program)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		root := filepath.Join(base, parts[0])
+		if u, err := user.Current(); err == nil && parts[0] == u.Username && len(parts) > 2 {
+			root = filepath.Join(root, parts[1])
+		}
+		entries, err := os.ReadDir(root)
+		return errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0
+	}
+	return false
+}
+
 // Clean removes the named things, which Usage must report as removable, and returns the
-// bytes they took.
-func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress)) (int64, error) {
+// bytes they took. locks are as for Usage.
+func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress), locks ...string) (int64, error) {
 	layout, err := s.lock(ctx, "layout", true, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer layout.Release()
 	var freed int64
-	err = s.alone(ctx, progress, func(ctx context.Context) error {
-		all, err := s.usage()
+	err = s.alone(ctx, 0, progress, func(ctx context.Context) error {
+		all, err := s.usage(locks)
 		if err != nil {
 			return err
 		}

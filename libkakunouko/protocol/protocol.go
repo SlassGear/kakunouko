@@ -277,13 +277,17 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 		path, err := st.CreateBundle(ctx, p.Folder, store.CreateOptions{Features: p.Features, Platform: p.Platform, Version: s.appVersion, Progress: progress})
 		return map[string]string{"path": path}, err
 	case "usage":
-		return st.Usage()
-	case "clean":
-		p, err := params[struct{ Paths []string }](r)
+		p, err := params[struct{ Locks []string }](r)
 		if err != nil {
 			return nil, err
 		}
-		freed, err := st.Clean(ctx, p.Paths, progress)
+		return st.Usage(p.Locks...)
+	case "clean":
+		p, err := params[struct{ Paths, Locks []string }](r)
+		if err != nil {
+			return nil, err
+		}
+		freed, err := st.Clean(ctx, p.Paths, progress, p.Locks...)
 		return map[string]int64{"freed": freed}, err
 	case "checkup":
 		p, err := params[struct{ Feature string }](r)

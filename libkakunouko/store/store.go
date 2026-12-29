@@ -43,8 +43,11 @@ type Store struct {
 	components                    []lock.Component // for this platform
 	fetcher                       *fetch.Fetcher
 
-	mu  sync.RWMutex // held for writing while files are taken away
-	use *osfs.Lock
+	// Held for writing while files are taken away, and only for moments by everyone else:
+	// what takes long relies on the locks between processes.
+	mu   sync.RWMutex
+	use  *osfs.Lock
+	solo sync.Mutex // one call of alone at a time
 }
 
 func Platform() (string, error) {
