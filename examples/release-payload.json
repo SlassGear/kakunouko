@@ -1,0 +1,21 @@
+{
+  "schema": "slassgear.release",
+  "schema_version": 1,
+  "app": "rift-frame",
+  "channel": "site",
+  "sequence": 1,
+  "version": "0.15.0",
+  "published_at": "2027-01-10T08:00:00Z",
+  "notes": {"zh-CN": "示例说明", "en": "Example notes"},
+  "files": {
+    "windows-x64-nsis": {
+      "name": "Rift-Frame-0.15.0-win-x64.exe",
+      "size": 331793835,
+      "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    }
+  },
+  "notices": [
+    {"id": "example", "level": "warning", "until": "2027-02-01T00:00:00Z",
+     "text": {"zh-CN": "示例公告", "en": "Example notice"}}
+  ]
+}
