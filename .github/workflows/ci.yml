@@ -69,7 +69,10 @@ jobs:
           if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
           if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess }
           if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension }
-          Update-MpSignature
+          # The service restarts after the changes above and refuses calls for a while.
+          for ($i = 1; ; $i++) {
+            try { Update-MpSignature; break } catch { if ($i -eq 10) { throw }; Write-Host $_; Start-Sleep 10 }
+          }
           for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 2 }
           $s = Get-MpComputerStatus
           $s | Format-List AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureVersion
