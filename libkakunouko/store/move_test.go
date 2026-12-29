@@ -273,12 +273,13 @@ func TestMovePacksThatAreInBothFolders(t *testing.T) {
 	eachMove(t, func(t *testing.T) {
 		m := newMoved(t, Components)
 		s := m.opened(t)
-		defer s.Close()
 		pack, _ := m.ready(s)
 		name := filepath.Base(pack)
 		first := snap(t, m.home)
 		copied := func(edit func(there string)) string {
+			s.Close() // Its lock is in the folder that is replaced.
 			first.restore(t, m.home)
+			s = m.opened(t)
 			there := filepath.Join(m.to, name)
 			check(t, os.MkdirAll(m.to, 0o755))
 			check(t, copyTree(ctx, pack, there, fetch.NewMeter(nil, fetch.Progress{})))

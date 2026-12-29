@@ -50,17 +50,21 @@ func snap(t *testing.T, top string) snapshot {
 func (s snapshot) restore(t *testing.T, top string) {
 	t.Helper()
 	check(t, os.RemoveAll(top))
+	var links []string // Come last: Windows makes other links for folders, so it has to see them.
 	for _, path := range slices.Sorted(maps.Keys(s)) {
 		e := s[path]
 		switch {
 		case e.info.IsDir():
 			check(t, os.Mkdir(path, 0o755))
 		case e.info.Mode()&fs.ModeSymlink != 0:
-			check(t, os.Symlink(e.data, path))
+			links = append(links, path)
 		default:
 			check(t, os.WriteFile(path, []byte(e.data), e.info.Mode().Perm()))
 			check(t, os.Chtimes(path, e.info.ModTime(), e.info.ModTime()))
 		}
+	}
+	for _, path := range links {
+		check(t, os.Symlink(s[path].data, path))
 	}
 }
 
@@ -118,8 +122,9 @@ func newMoved(t *testing.T, kind string) *moved {
 	} else {
 		put(t, filepath.Join(m.from, "loras", "a.bin"), "a")
 		check(t, os.Link(filepath.Join(m.from, "loras", "a.bin"), filepath.Join(m.from, "loras", "b.bin")))
-		if runtime.GOOS != "windows" {
-			check(t, os.Symlink(filepath.Join("..", "loras", "a.bin"), filepath.Join(m.from, "mine", "relative")))
+		err := os.Symlink(filepath.Join("..", "loras", "a.bin"), filepath.Join(m.from, "mine", "relative"))
+		if err == nil || runtime.GOOS != "windows" { // Where links need a privilege, it goes without.
+			check(t, err)
 			check(t, os.Symlink(filepath.Join(m.from, "loras"), filepath.Join(m.from, "full")))
 			m.links = []string{filepath.Join("mine", "relative"), "full"}
 		}
@@ -133,10 +138,13 @@ func newMoved(t *testing.T, kind string) *moved {
 	return m
 }
 
+// opened gives a store that is closed at the end of the test at the latest: Windows does
+// not remove a folder with an open lock.
 func (m *moved) opened(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(ctx, Options{Root: filepath.Join(m.home, "root"), Models: filepath.Join(m.home, "models"), Lock: m.lock, Version: "1", Fetcher: m.fetcher})
 	check(t, err)
+	t.Cleanup(s.Close)
 	return s
 }
 

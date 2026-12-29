@@ -108,8 +108,27 @@ type world struct {
 	fetcher *fetch.Fetcher
 }
 
+// shortFolder is a t.TempDir without the name of the test: on Windows the folder for packs
+// may not have a long path.
+func shortFolder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "k")
+	check(t, err)
+	t.Cleanup(func() {
+		err := os.RemoveAll(dir)
+		for i := 0; i < 20 && err != nil && osfs.Denied(err); i++ { // By a virus scan, or a program that just ended.
+			time.Sleep(100 * time.Millisecond)
+			err = os.RemoveAll(dir)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, home: t.TempDir(), files: map[string][]byte{}, fetcher: fetch.New("test")}
+	w := &world{t: t, home: shortFolder(t), files: map[string][]byte{}, fetcher: fetch.New("test")}
 	w.server = httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
 		data, ok := w.files[path.Base(r.URL.Path)]
 		if !ok {
