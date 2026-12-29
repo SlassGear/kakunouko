@@ -64,3 +64,8 @@ func Denied(err error) bool {
 }
 
 func CrossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) }
+
+func renameNew(from, to string) error { return renameUnlessThere(from, to) }
+
+// Windows has no such call for folders; NTFS keeps names in its journal.
+func syncFolder(string) error { return nil }

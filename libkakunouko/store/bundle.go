@@ -564,7 +564,7 @@ func awayDisk(program string) bool {
 // Clean removes the named things, which Usage must report as removable, and returns the
 // bytes they took. locks are as for Usage.
 func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress), locks ...string) (int64, error) {
-	layout, err := s.lock(ctx, "layout", true, nil)
+	layout, err := s.arrange(ctx, nil)
 	if err != nil {
 		return 0, err
 	}

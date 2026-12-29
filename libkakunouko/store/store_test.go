@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -20,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,6 +31,7 @@ import (
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
+	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
 	"github.com/SlassGear/kakunouko/libkakunouko/lock"
 )
 
@@ -568,8 +571,19 @@ func TestHelperProcess(t *testing.T) {
 	defer s.Close()
 	report := func(p fetch.Progress) { fmt.Printf("@%s %s\n", p.Stage, p.Component) }
 	if to := os.Getenv("STORE_TEST_MOVE"); to != "" {
-		sameDisk = func(string, string) bool { return false }
-		check(t, s.MoveLocation(ctx, Components, to, MoveOptions{Progress: report}))
+		if os.Getenv("STORE_TEST_NEAR") == "" {
+			sameDisk = func(string, string) bool { return false }
+		}
+		if step, err := strconv.Atoi(os.Getenv("STORE_TEST_STEP")); err == nil {
+			osfs.Before = killAt(step)
+		}
+		useWait = time.Second
+		kind := cmp.Or(os.Getenv("STORE_TEST_KIND"), Components)
+		if err := s.MoveLocation(ctx, kind, to, MoveOptions{Own: true, Progress: report}); fault.Key(err) == "store.busy" {
+			os.Exit(8)
+		} else {
+			check(t, err)
+		}
 		return
 	}
 	check(t, s.Install(ctx, "all", InstallOptions{Progress: report}))

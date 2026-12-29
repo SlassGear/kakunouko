@@ -84,7 +84,7 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 				return offline(p.Path)
 			}
 		}
-		if chosen, ok := v.files[c.Files[0].SHA256]; ok {
+		if chosen, ok := v.chosen(c.Files[0].SHA256); ok {
 			return offline(chosen)
 		}
 	}
@@ -309,7 +309,7 @@ func (i *install) intact(ctx context.Context, c lock.Component, folder string) (
 }
 
 func remove(ctx context.Context, folder string) error {
-	return osfs.WhenAllowed(ctx, filepath.Dir(folder), func() error { return os.RemoveAll(folder) })
+	return osfs.WhenAllowed(ctx, filepath.Dir(folder), func() error { return osfs.RemoveAll(folder) })
 }
 
 // urls lists where f can come from, in order. The hash decides what is accepted.

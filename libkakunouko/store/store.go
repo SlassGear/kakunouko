@@ -330,7 +330,7 @@ func (v *view) model(c lock.Component) (State, string) {
 	f := c.Files[0]
 	paths := []string{}
 	missing := false
-	if chosen, ok := v.files[f.SHA256]; ok {
+	if chosen, ok := v.chosen(f.SHA256); ok {
 		paths = append(paths, chosen)
 		_, err := os.Stat(chosen)
 		missing = err != nil

@@ -61,6 +61,36 @@ type settings struct {
 	files   map[string]string // sha256 of a model: the file the user chose for it
 	adopted map[string]string // folder name of a pack: older install used in its place
 	mirrors Mirrors
+	moving  map[string]moving // by kind; also after one that was ended early
+}
+
+// moving is a move whose files may be in either folder.
+type moving struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// chosen returns the file the user chose for a model, also when a move has taken it to
+// the new folder without getting to the end.
+func (v *settings) chosen(sha string) (string, bool) {
+	path, ok := v.files[sha]
+	if _, err := os.Lstat(path); !ok || err == nil {
+		return path, ok
+	}
+	if m, going := v.moving[Models]; going && inside(m.From, path) {
+		rel, _ := filepath.Rel(m.From, path)
+		if _, err := os.Lstat(filepath.Join(m.To, rel)); err == nil {
+			return filepath.Join(m.To, rel), true
+		}
+	}
+	return path, true
+}
+
+// settle writes down where the chosen files are after a move.
+func (v *settings) settle() {
+	for sha := range v.files {
+		v.files[sha], _ = v.chosen(sha)
+	}
 }
 
 func (s *Store) file(name string) string { return filepath.Join(s.root, name) }
@@ -96,7 +126,7 @@ func (s *Store) settings() (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &settings{places: map[string][]place{}, files: map[string]string{}, adopted: map[string]string{}}
+	out := &settings{places: map[string][]place{}, files: map[string]string{}, adopted: map[string]string{}, moving: map[string]moving{}}
 	read := func(name string, into any) {
 		if raw, ok := fields[name]; ok && err == nil {
 			if e := json.Unmarshal(raw, into); e != nil {
@@ -107,6 +137,7 @@ func (s *Store) settings() (*settings, error) {
 	read("files", &out.files)
 	read("adopted", &out.adopted)
 	read("mirrors", &out.mirrors)
+	read("moving", &out.moving)
 	for _, kind := range kinds {
 		var list []place
 		read(kind, &list)
@@ -155,6 +186,9 @@ func (s *Store) change(ctx context.Context, edit func(*settings) error) error {
 	put("files", value.files)
 	put("adopted", value.adopted)
 	put("mirrors", value.mirrors)
+	if delete(fields, "moving"); len(value.moving) > 0 {
+		put("moving", value.moving)
+	}
 	for _, kind := range kinds {
 		list := slices.DeleteFunc(slices.Clone(value.places[kind]), func(p place) bool { return p.untouched })
 		put(kind, list)
@@ -177,7 +211,7 @@ func readMarker(folder string) string {
 // prepare makes a folder ready to receive files and returns its marker.
 func prepare(ctx context.Context, folder string) (place, error) {
 	p := place{Path: folder}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := osfs.MkdirAll(folder); err != nil {
 		return p, notWritable(folder, err)
 	}
 	if p.ID = readMarker(folder); p.ID != "" {
@@ -289,7 +323,7 @@ func (s *Store) SetLocation(ctx context.Context, kind, folder string, keep bool)
 	if err != nil {
 		return err
 	}
-	layout, err := s.lock(ctx, "layout", true, nil)
+	layout, err := s.arrange(ctx, nil)
 	if err != nil {
 		return err
 	}
