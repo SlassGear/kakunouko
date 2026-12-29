@@ -94,28 +94,22 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 	return i.pack(ctx, c, st, v)
 }
 
-// tidy cleans up after a run that was killed while it replaced a pack: the old one comes
-// back when nothing took its place, and goes once the pack is ready. The caller holds the
-// lock of the component. What cannot be done now is left for the next run.
+// tidy deletes what a run left that was killed while it replaced a pack, once the pack is
+// ready. The caller holds the lock of the component. What cannot be deleted now is left
+// for the next run.
 func (v *view) tidy(c lock.Component) {
 	if c.Kind != lock.Pack {
 		return
 	}
+	if state, _ := v.pack(c); state != Ready {
+		return
+	}
 	for _, p := range v.places[Components] {
-		if !p.online() {
-			continue
-		}
-		target, working := filepath.Join(p.Path, c.Folder()), stagingOf(p.Path, c)
-		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
-			os.Rename(filepath.Join(working, asideName), target)
-		}
-		if state, _ := v.pack(c); state == Ready {
-			os.RemoveAll(working)
+		if p.online() {
+			os.RemoveAll(stagingOf(p.Path, c))
 		}
 	}
 }
-
-const asideName = "old"
 
 func stagingOf(folder string, c lock.Component) string {
 	return filepath.Join(folder, ".staging-"+c.Folder())
@@ -275,7 +269,7 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 	// Programs may run from the damaged one. It goes aside in one step and is deleted
 	// with the working folder, so that the others wait only for a moment.
 	return i.alone(ctx, useWait, i.Progress, func(ctx context.Context) error {
-		aside := filepath.Join(working, asideName)
+		aside := filepath.Join(working, "old")
 		if err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(target, aside) }); err != nil {
 			return err
 		}

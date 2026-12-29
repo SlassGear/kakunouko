@@ -104,11 +104,18 @@ func TestLeftoversOfAKilledRepair(t *testing.T) {
 		t.Error("the old copy stays for ever")
 	}
 
-	// Killed between the two steps: the old copy is all there is, and the server is away.
+	// Killed between the two steps. The old copy went aside because it is damaged, even
+	// where only hashing shows it, so it must not come back as a ready one.
+	file := breakPack(t, pack)
 	check(t, os.MkdirAll(working, 0o755))
 	check(t, os.Rename(pack, aside))
-	w.server.Close()
-	w.install(s, InstallOptions{})
+	if got := states(t, s); got[0] != Missing {
+		t.Errorf("state = %v", got[0])
+	}
+	w.install(s, InstallOptions{}) // Compares the content.
+	if got, _ := os.ReadFile(file); string(got) != "data" {
+		t.Errorf("the damaged copy is back: %q", got)
+	}
 	if _, err := os.Stat(working); err == nil {
 		t.Error("the working folder stays")
 	}
