@@ -173,3 +173,19 @@ func TestRepeatedFieldAndTrailingText(t *testing.T) {
 		}
 	}
 }
+
+func TestFeatureTitles(t *testing.T) {
+	o := load(t)
+	feature := item(o, "features", 0)
+	feature["title"] = object{"zh-CN": "动作", "en": "Motion"}
+	l, err := parse(t, o)
+	if err != nil || l.Features[0].Title["en"] != "Motion" {
+		t.Fatalf("%+v, %v", l, err)
+	}
+	for _, bad := range []any{"Motion", object{"en": "Motion"}, object{"zh-CN": "", "en": "x"}} {
+		feature["title"] = bad
+		if _, err := parse(t, o); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+}

@@ -121,6 +121,8 @@ func (c Component) Folder() string { return c.ID + "-" + c.Digest()[:16] }
 type Feature struct {
 	ID         string   `json:"id"`
 	Components []string `json:"components"`
+	// Title by locale, for programs that show the features of other tools.
+	Title map[string]string `json:"title,omitempty"`
 }
 
 type Lock struct {
@@ -213,7 +215,7 @@ func checkComponents(all []Component) error {
 }
 
 func parseFeature(v any, where string, all []Component) (f Feature, err error) {
-	o, err := strictjson.Fields(v, where, []string{"id", "components"}, nil)
+	o, err := strictjson.Fields(v, where, []string{"id", "components"}, []string{"title"})
 	if err != nil {
 		return f, err
 	}
@@ -229,6 +231,18 @@ func parseFeature(v any, where string, all []Component) (f Feature, err error) {
 	})
 	if err == nil && repeated(f.Components, func(s string) string { return s }) {
 		err = fmt.Errorf("%s: repeated component", where)
+	}
+	if title, given := o["title"]; given && err == nil {
+		o, err := strictjson.Fields(title, where+".title", []string{"zh-CN", "en"}, nil)
+		if err != nil {
+			return f, err
+		}
+		f.Title = map[string]string{}
+		for locale, v := range o {
+			if f.Title[locale], err = text(v, where+".title."+locale); err != nil {
+				return f, err
+			}
+		}
 	}
 	return f, err
 }
