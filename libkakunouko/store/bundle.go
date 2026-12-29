@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -60,7 +61,7 @@ func bundleFolder(path string) (string, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return "", fault.New("bundle.notFound", map[string]any{"path": path}, "%w", err)
 	}
 	if !info.IsDir() {
 		path = filepath.Dir(path) // The list of the bundle was chosen.
@@ -181,28 +182,26 @@ func (s *Store) ImportBundle(ctx context.Context, path string, o ImportOptions) 
 	}
 	// Last, when every part of the bundle has proved good. New downloads go where they went.
 	folder := filepath.Join(report.Folder, bundleModels)
-	return s.change(ctx, func(v *settings) error {
-		if !slices.ContainsFunc(v.places[Models], func(p place) bool { return same(p.Path, folder) }) {
-			for i := range v.places[Models] {
-				if _, err := os.Stat(v.places[Models][i].Path); err == nil {
-					v.places[Models][i].untouched = false
-				}
-			}
-			p, err := prepare(ctx, folder)
-			if err != nil {
-				p = place{Path: folder} // A bundle may be read-only.
-			}
-			if v.places[Models][0].untouched {
-				first, err := prepare(ctx, v.places[Models][0].Path)
-				if err != nil {
-					return err
-				}
-				v.places[Models][0] = first
-			}
-			v.places[Models] = append(v.places[Models], p)
+	content, err := bundled(folder)
+	if err != nil {
+		return err
+	}
+	return s.alsoRead(ctx, folder, content)
+}
+
+// bundled lists the models of a bundle, also those that this app does not know.
+func bundled(folder string) ([]string, error) {
+	out := []string{}
+	base := real(folder)
+	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == markerName {
+			return err
 		}
-		return nil
+		name, err := filepath.Rel(base, path)
+		out = append(out, filepath.ToSlash(name))
+		return err
 	})
+	return out, err
 }
 
 func (i *install) fromBundle(ctx context.Context, c lock.Component, folder string, reference bool) error {
@@ -259,7 +258,7 @@ func (i *install) fromBundle(ctx context.Context, c lock.Component, folder strin
 	if err := osfs.NeedSpace(target, unpackedSize(c)); err != nil {
 		return err
 	}
-	return i.unpack(ctx, c, parts, target)
+	return i.unpack(ctx, c, parts, target, "")
 }
 
 func damagedFile(err error, path string) error {
@@ -555,8 +554,8 @@ func awayDisk(program string) bool {
 		if u, err := user.Current(); err == nil && parts[0] == u.Username && len(parts) > 2 {
 			root = filepath.Join(root, parts[1])
 		}
-		entries, err := os.ReadDir(root)
-		return errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0
+		_, err = os.Stat(root)
+		return errors.Is(err, os.ErrNotExist) || empty(root)
 	}
 	return false
 }
@@ -564,7 +563,7 @@ func awayDisk(program string) bool {
 // Clean removes the named things, which Usage must report as removable, and returns the
 // bytes they took. locks are as for Usage.
 func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress), locks ...string) (int64, error) {
-	layout, err := s.lock(ctx, "layout", true, nil)
+	layout, err := s.arrange(ctx, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
 	if err != nil {
 		return 0, err
 	}

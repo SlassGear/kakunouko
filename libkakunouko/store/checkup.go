@@ -54,7 +54,11 @@ func (s *Store) Checkup(ctx context.Context, feature string) ([]Finding, error) 
 		for i, l := range places[kind] {
 			values := map[string]any{"kind": kind, "folder": l.Path}
 			if !l.Connected {
-				add("location.offline", Failed, "location", values)
+				level := Failed
+				if i > 0 {
+					level = Warning // What was in it says so itself.
+				}
+				add("location.offline", level, "location", values)
 				continue
 			}
 			if _, err := os.Stat(l.Path); i == 0 && err == nil {

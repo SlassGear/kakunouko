@@ -330,7 +330,7 @@ func (c *cli) locations(ctx context.Context, _ []string) error {
 
 func (c *cli) setLocation(ctx context.Context, args []string) error {
 	return c.changeLocation(ctx, args, func(s *store.Store, folder string) error {
-		return s.SetLocation(ctx, args[0], folder, !c.only)
+		return s.SetLocation(ctx, args[0], folder, !c.only, c.progress)
 	})
 }
 

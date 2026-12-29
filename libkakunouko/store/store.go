@@ -111,6 +111,7 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 			return nil, err
 		}
 	}
+	s.note(ctx) // Whatever is wrong with the settings shows when they are needed.
 	return s, nil
 }
 
@@ -159,6 +160,15 @@ func (s *Store) register(ctx context.Context, o Options) error {
 	now := appVersion{Version: o.Version, Needs: []string{}}
 	for _, c := range s.components {
 		now.Needs = append(now.Needs, need(c))
+	}
+	if raw, ok := fields["path"]; ok && o.Path == "" {
+		// A command line of the same tool does not know where the app is.
+		if err := json.Unmarshal(raw, &o.Path); err != nil {
+			return fault.New("store.damaged", map[string]any{"file": path}, "%s: %w", path, err)
+		}
+		if o.Path != "" && gone(o.Path) {
+			o.Path = ""
+		}
 	}
 	versions = slices.DeleteFunc(versions, func(v appVersion) bool { return v.Version == now.Version })
 	versions = append([]appVersion{now}, versions...)
@@ -220,6 +230,8 @@ type Status struct {
 	Download int64  `json:"download_bytes"`
 	// Disk is the space an install needs, with what a pack unpacks to.
 	Disk int64 `json:"disk_bytes"`
+	// Chosen: the user named a file for it, which may be gone.
+	Chosen bool `json:"chosen,omitempty"`
 }
 
 // Status is quick: it compares sizes and receipts and never hashes gigabytes.
@@ -281,6 +293,7 @@ func (s *Store) view() (*view, error) {
 func (v *view) status(c lock.Component) Status {
 	st := Status{ID: c.ID, Version: c.Version, Kind: c.Kind, Size: c.Size()}
 	if c.Kind == lock.Model {
+		_, st.Chosen = v.files[c.Files[0].SHA256]
 		st.State, st.Path = v.model(c)
 	} else {
 		st.State, st.Path = v.pack(c)
@@ -329,21 +342,16 @@ func downloadPath(folder string, c lock.Component, f lock.File) string {
 func (v *view) model(c lock.Component) (State, string) {
 	f := c.Files[0]
 	paths := []string{}
-	missing := false
-	if chosen, ok := v.files[f.SHA256]; ok {
+	if chosen, ok := v.chosen(f.SHA256); ok {
 		paths = append(paths, chosen)
-		_, err := os.Stat(chosen)
-		missing = err != nil
 	}
 	for _, p := range v.places[Models] {
-		if !p.online() {
-			missing = true
-			continue
+		if p.online() {
+			paths = append(paths, downloadPath(p.Path, c, f))
 		}
-		paths = append(paths, downloadPath(p.Path, c, f))
 	}
 	best, where := Missing, ""
-	if missing {
+	if v.away(c) != "" {
 		best = Offline
 	}
 	for _, path := range paths {
@@ -366,10 +374,61 @@ func (v *view) model(c lock.Component) (State, string) {
 	return best, where
 }
 
-func (v *view) pack(c lock.Component) (State, string) {
-	if folder, ok := v.adopted[c.Folder()]; ok && adoptable(c, folder) {
-		return Ready, folder
+// away returns what is not connected and may hold a component, "" for nothing.
+func (v *view) away(c lock.Component) string {
+	for i, p := range v.places[kindOf(c)] {
+		if c.Kind == lock.Pack {
+			if !p.online() {
+				return p.Path
+			}
+			continue
+		}
+		used := v.verified[downloadPath(p.Path, c, c.Files[0])].SHA256 == c.Files[0].SHA256
+		var content []string
+		key, bundle := v.bundle(p.Path)
+		if bundle {
+			content = v.bundles[key]
+		}
+		// Without a marker, an empty mount point looks like the folder itself.
+		if p.online() && !((used || len(content) > 0) && p.ID == "" && !p.untouched && empty(p.Path)) {
+			continue
+		}
+		// It may hold models that nobody checked yet. Only of a bundle is it known what was
+		// in it, so nothing else has to wait for that.
+		if i == 0 || !bundle || used || slices.Contains(content, c.Path) {
+			return p.Path
+		}
 	}
+	if c.Kind == lock.Model {
+		if chosen, ok := v.chosen(c.Files[0].SHA256); ok && absent(chosen) {
+			return chosen
+		}
+	}
+	return ""
+}
+
+// absent tells a file on a disk that is not connected from one that was deleted: then its
+// folder is still there.
+func absent(file string) bool {
+	_, err := os.Stat(file)
+	if err == nil {
+		return false
+	}
+	_, folder := os.Stat(filepath.Dir(file))
+	return !errors.Is(err, os.ErrNotExist) || folder != nil || awayDisk(file)
+}
+
+// pack prefers a copy of ours: beside an older install there is one only when that was
+// damaged, and its tool offers it again at every start.
+func (v *view) pack(c lock.Component) (State, string) {
+	state, folder := v.ours(c)
+	if old, ok := v.adopted[c.Folder()]; ok && state != Ready && adoptable(c, old) {
+		return Ready, old
+	}
+	return state, folder
+}
+
+func (v *view) ours(c lock.Component) (State, string) {
 	best, where := Missing, ""
 	for _, p := range v.places[Components] {
 		if !p.online() {

@@ -100,6 +100,17 @@ func WhenAllowed(ctx context.Context, folder string, action func() error) error 
 	}
 }
 
+// ReadFile tries again for a moment: Windows refuses a file that is just being replaced.
+func ReadFile(path string) ([]byte, error) {
+	for i := 0; ; i++ {
+		data, err := os.ReadFile(path)
+		if err == nil || !Denied(err) || i == 10 {
+			return data, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // Existing returns the nearest parent of path that exists.
 func Existing(path string) string {
 	for {
@@ -156,6 +167,9 @@ func WriteJSON(ctx context.Context, path string, value any) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	if err := Before("write", path); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-")
 	if err != nil {
 		return err
@@ -166,7 +180,13 @@ func WriteJSON(ctx context.Context, path string, value any) error {
 	if err != nil {
 		return WriteError(dir, err)
 	}
-	return WhenAllowed(ctx, dir, func() error { return os.Rename(f.Name(), path) })
+	if err := Before("replace", path); err != nil {
+		return err
+	}
+	if err := WhenAllowed(ctx, dir, func() error { return os.Rename(f.Name(), path) }); err != nil {
+		return err
+	}
+	return SyncFolder(dir)
 }
 
 // Reader stops with the context, for copies that take minutes.

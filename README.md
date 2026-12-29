@@ -50,16 +50,19 @@ go build ./cmd/kakunouko
 
 | 文件 | 内容 |
 |---|---|
-| `settings.json` | 各类位置、用户指定的模型文件、收编的旧安装、自定义镜像 |
+| `settings.json` | 各类位置、用户指定的模型文件、收编的旧安装、自定义镜像、没有做完的搬移、原地使用的离线包里有哪些模型、哪些只读文件夹里有过内容 |
 | `verified.json` | 校验过的模型：大小、修改时间、SHA-256、是否由 kakunouko 安装 |
 | `apps/<工具>.json` | 每个工具当前和上一版本用到的组件 |
+| `adopted/` | 修复时与压缩包比对过的旧安装应有的文件 |
 | `locks/` | 进程间的锁，进程结束即释放 |
 
 占空间的内容可以放到别处：`models`（默认 `~/Models/shared`）、`components`、`updates`（默认都在固定位置下）。
 
 - 每一类可以有多个文件夹。第一个接收新内容，其余只读取。
-- 文件夹里的 `.slassgear-folder.json` 用来认出它。磁盘没有连接时报 `location.offline`，不会重新下载。
-- 搬移先复制并校验，等其他工具都退出后才切换并删除原件。用户自己放入的模型默认留在原处。
+- 文件夹里的 `.slassgear-folder.json` 用来认出它。磁盘没有连接时报 `location.offline`，不会重新下载。它可能放着没有校验过的模型，所以只读取的文件夹不在时，找不到的模型同样报这个错误。不能写入的文件夹没有这个文件，所以另外记下它有过内容：之后变空就当作磁盘没有连接，从一开始就是空的则不影响安装。这个记录从新版本第一次看到其中的内容开始。只有原地使用的离线包例外：里面有什么在导入时记下了，其他模型不受影响。
+- 用户指定的模型文件被删除（它的文件夹还在）就算没有安装；磁盘不在才报 `location.offline`。
+- 搬移先复制、校验并写入磁盘，等其他工具都退出后才切换并删除原件。随时中断都不丢内容，两处都会读取；再次搬到同一位置就继续。
+- 搬移时留在原处的：用户自己放入的模型（除非要求一起搬）、内容与正式文件对不上的 `.moving-*`、期间改动过的文件、指向别处的链接、其他位置的文件夹。新位置里有指回原文件夹的链接时报 `move.linked`，不改动任何文件。
 - 下载的临时文件（`.part`）和解压目录都在目标文件夹所在的磁盘。
 - 不同版本的工具会同时使用这些文件，所以格式只能增加字段，不能改动已有的。
 
@@ -87,16 +90,16 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 | 方法 | 参数 |
 |---|---|
-| `status` | `feature` |
+| `status` | `feature`；`chosen` 表示用户为它指定过文件 |
 | `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入或改动过的模型。替换已安装的运行包要等其他打开的 `kakunouko` 退出，等不到时报 `store.inUse`。同一应用开着的第二个也算，所以修复前只留一个，例如先关掉 worker |
 | `path` | `component` |
-| `adopt` | `component`、`folder`：原地沿用旧安装 |
+| `adopt` | `component`、`folder`：原地沿用旧安装。第一次修复时要下载压缩包来比对；有损坏就在自己的位置装一份新的，不改动旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |
 | `model.fetch` | `urls`、`path`、`sha256`、`tokens`：下载清单以外、由用户指定的模型（如 LoRA）。来源公布了哈希就校验；返回的 `verified` 说明是否校验过 |
 | `locations.get` | |
 | `locations.check` | `kind`、`path`：能否使用、剩余空间、搬移的大小；不改动任何内容 |
-| `locations.set` | `kind`、`path`、`keep`（默认保留原来的文件夹） |
-| `locations.move` | `kind`、`path`、`own`（连同用户放入的模型） |
+| `locations.set` | `kind`、`path`、`keep`（默认保留原来的文件夹）、`read_only`（只从这里读取模型，新内容仍放在原来的位置）。去掉原来的文件夹要等其他工具的下载，等不到时报 `store.busy` |
+| `locations.move` | `kind`、`path`、`own`（连同用户放入的模型）。另一个工具正在搬移或清理并等待这个工具退出时，报 `store.busy` |
 | `mirrors.get`、`mirrors.set` | `models`、`packs`：设置后只用这个地址 |
 | `bundle.inspect` | `path`：离线包的文件夹 |
 | `bundle.import` | `path`、`model_folder`（用户确认过的位置）、`reference`（模型留在离线包里直接使用） |

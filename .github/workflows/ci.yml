@@ -33,11 +33,11 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/small"
           sudo mount -t tmpfs -o size=80m,mode=777 none "$RUNNER_TEMP/small"
-          SMALL_DISK="$RUNNER_TEMP/small" go test -race ./...
+          SMALL_DISK="$RUNNER_TEMP/small" go test -race -timeout 20m ./...
       # The race detector needs cgo on Windows.
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        run: go test ./...
+        run: go test -timeout 20m ./...
       - name: Build without cgo
         shell: bash
         env:

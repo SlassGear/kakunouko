@@ -236,11 +236,15 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 		p, err := params[struct {
 			Kind, Path string
 			Keep       *bool // the folders used so far; yes when left out
+			ReadOnly   bool  `json:"read_only"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, st.SetLocation(ctx, p.Kind, p.Path, p.Keep == nil || *p.Keep)
+		if p.ReadOnly {
+			return nil, st.ReadLocation(ctx, p.Kind, p.Path, progress)
+		}
+		return nil, st.SetLocation(ctx, p.Kind, p.Path, p.Keep == nil || *p.Keep, progress)
 	case "locations.move":
 		p, err := params[struct {
 			Kind, Path string

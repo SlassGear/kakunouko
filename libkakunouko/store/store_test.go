@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -20,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,6 +31,7 @@ import (
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
+	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
 	"github.com/SlassGear/kakunouko/libkakunouko/lock"
 )
 
@@ -105,8 +108,27 @@ type world struct {
 	fetcher *fetch.Fetcher
 }
 
+// shortFolder is a t.TempDir without the name of the test: on Windows the folder for packs
+// may not have a long path.
+func shortFolder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "k")
+	check(t, err)
+	t.Cleanup(func() {
+		err := os.RemoveAll(dir)
+		for i := 0; i < 20 && err != nil && osfs.Denied(err); i++ { // By a virus scan, or a program that just ended.
+			time.Sleep(100 * time.Millisecond)
+			err = os.RemoveAll(dir)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, home: t.TempDir(), files: map[string][]byte{}, fetcher: fetch.New("test")}
+	w := &world{t: t, home: shortFolder(t), files: map[string][]byte{}, fetcher: fetch.New("test")}
 	w.server = httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
 		data, ok := w.files[path.Base(r.URL.Path)]
 		if !ok {
@@ -314,7 +336,7 @@ func TestModelsOfTheUser(t *testing.T) {
 		t.Errorf("path = %s, %v", got, err)
 	}
 	check(t, os.Rename(other, other+"2"))
-	if got := states(t, s); got[1] != Offline {
+	if got := states(t, s); got[1] != Missing {
 		t.Errorf("state = %v", got[1])
 	}
 }
@@ -337,7 +359,7 @@ func TestAdopt(t *testing.T) {
 	if ok, err := s.Adopt(ctx, "pack", old); !ok || err != nil {
 		t.Fatalf("got %v, %v", ok, err)
 	}
-	w.install(s, InstallOptions{Repair: true})
+	w.install(s, InstallOptions{})
 	if got, _ := s.Path("pack"); got != old {
 		t.Errorf("path = %s", got)
 	}
@@ -354,8 +376,8 @@ func TestDisconnectedDisk(t *testing.T) {
 	w := newWorld(t)
 	s := w.open("one")
 	disk := filepath.Join(w.home, "disk")
-	check(t, s.SetLocation(ctx, Models, disk, false))
-	check(t, s.SetLocation(ctx, Components, filepath.Join(disk, "packs"), false))
+	check(t, s.SetLocation(ctx, Models, disk, false, nil))
+	check(t, s.SetLocation(ctx, Components, filepath.Join(disk, "packs"), false, nil))
 	w.install(s, InstallOptions{})
 	served := w.served.Load()
 	check(t, os.Rename(disk, disk+"-away"))
@@ -379,7 +401,7 @@ func TestSecondFolderKeepsTheFirst(t *testing.T) {
 	w.install(s, InstallOptions{})
 	_, model := w.ready(s)
 	big := filepath.Join(w.home, "big")
-	check(t, s.SetLocation(ctx, Models, big, true))
+	check(t, s.SetLocation(ctx, Models, big, true, nil))
 	if _, now := w.ready(s); now != model {
 		t.Errorf("model = %s", now)
 	}
@@ -392,7 +414,7 @@ func TestSecondFolderKeepsTheFirst(t *testing.T) {
 	if _, now := w.ready(s); now != filepath.Join(big, "sub", "m.bin") {
 		t.Errorf("new download went to %s", now)
 	}
-	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "third"), false))
+	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "third"), false, nil))
 	if got := states(t, s); got[1] != Missing {
 		t.Errorf("state = %v", got[1])
 	}
@@ -450,7 +472,7 @@ func TestMove(t *testing.T) {
 			t.Error("something was downloaded again")
 		}
 		// The same again, this time with everything.
-		check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), true))
+		check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "models"), true, nil))
 		check(t, s.MoveLocation(ctx, Models, filepath.Join(w.home, "last"), MoveOptions{Own: true}))
 		if got, _ := os.ReadFile(filepath.Join(w.home, "last", "theirs.bin")); string(got) != "mine" {
 			t.Error("the file of the user did not come along")
@@ -526,7 +548,7 @@ func TestNewerAndUnknownSettings(t *testing.T) {
 	fields["later"] = "keep"
 	data, _ = json.Marshal(fields)
 	check(t, os.WriteFile(file, data, 0o644))
-	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "m"), true))
+	check(t, s.SetLocation(ctx, Models, filepath.Join(w.home, "m"), true, nil))
 	if data, _ = os.ReadFile(file); !strings.Contains(string(data), `"later"`) {
 		t.Error("a field of a newer version was dropped")
 	}
@@ -568,8 +590,19 @@ func TestHelperProcess(t *testing.T) {
 	defer s.Close()
 	report := func(p fetch.Progress) { fmt.Printf("@%s %s\n", p.Stage, p.Component) }
 	if to := os.Getenv("STORE_TEST_MOVE"); to != "" {
-		sameDisk = func(string, string) bool { return false }
-		check(t, s.MoveLocation(ctx, Components, to, MoveOptions{Progress: report}))
+		if os.Getenv("STORE_TEST_NEAR") == "" {
+			sameDisk = func(string, string) bool { return false }
+		}
+		if step, err := strconv.Atoi(os.Getenv("STORE_TEST_STEP")); err == nil {
+			osfs.Before = killAt(step)
+		}
+		useWait = time.Second
+		kind := cmp.Or(os.Getenv("STORE_TEST_KIND"), Components)
+		if err := s.MoveLocation(ctx, kind, to, MoveOptions{Own: true, Progress: report}); fault.Key(err) == "store.busy" {
+			os.Exit(8)
+		} else {
+			check(t, err)
+		}
 		return
 	}
 	check(t, s.Install(ctx, "all", InstallOptions{Progress: report}))

@@ -88,9 +88,12 @@ export class Environment {
   install(feature: string) { return this.#run('install', feature, false, 'install', { feature }); }
   /** `replace` also overwrites damaged models that the user put there. */
   repair(feature: string, replace = false) { return this.#run('repair', feature, true, 'repair', { feature, replace }); }
+  /** An empty path takes the choice back. */
   chooseModel(component: string, path: string, feature: string) { return this.#run('install', feature, false, 'model.choose', { component, path }); }
   setMirrors(mirrors: Mirrors) { return this.#run('settings', undefined, false, 'mirrors.set', mirrors); }
   setLocation(kind: Kind, path: string, keep: boolean) { return this.#run('settings', undefined, false, 'locations.set', { kind, path, keep }); }
+  /** Also looks for models there; new ones go where they went. */
+  readLocation(path: string) { return this.#run('settings', undefined, false, 'locations.set', { kind: 'models', path, read_only: true }); }
   moveLocation(kind: Kind, path: string, own: boolean) { return this.#run('move', undefined, true, 'locations.move', { kind, path, own }); }
   importBundle(report: BundleReport, reference: boolean) {
     return this.#run('import', undefined, false, 'bundle.import', { path: report.folder, model_folder: report.model_folder, reference });
