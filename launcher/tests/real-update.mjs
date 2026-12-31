@@ -1,6 +1,6 @@
 // Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, installs a tool
 // and updates itself to the one in release/. With --live it takes what the website offers, then updates an older
-// Tape Deck and installs Rift Frame. On Windows this installs into the current user's account, so it is for CI.
+// Tape Deck, and installs and uninstalls Rift Frame. On Windows this installs into the current user's account, so it is for CI.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -135,6 +135,85 @@ async function installFrom({ app, page }, name, folder) {
   return program;
 }
 
+const { entriesOf, registryKey } = createRequire(import.meta.url)('../lib/installs.cjs');
+const entries = app => entriesOf(app, temp);
+/** The shortcuts that name a tool, on the desktop and in the start menu. */
+const shortcuts = name => [path.join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs'), path.join(process.env.USERPROFILE, 'Desktop')]
+  .flatMap(folder => (existsSync(folder) ? readdirSync(folder, { recursive: true }) : [])).filter(file => path.basename(file) === `${name}.lnk`);
+
+async function askToUninstall(page, name) {
+  if (await page.getByRole('button', { name: /^(返回|Back)$/ }).count() === 0) await page.getByRole('listitem', { name }).getByRole('button', { name: /^(管理|Manage)$/ }).click({ timeout: 60_000 });
+  await page.getByRole('button', { name: /^(卸载…|Uninstall…)$/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(/会保留|Kept|不属于程序|not part of the program/, { timeout: 30_000 });
+  return dialog;
+}
+const UNINSTALL = /^(卸载|Uninstall)$/;
+/** Uninstalls a closed tool, and looks whether everything is gone but what tools share. */
+async function uninstallFrom(page, name, app, program) {
+  if (windows) { expect((await entries(app)).map(entry => [entry.path, entry.all])).toEqual([[program, false]]); expect(shortcuts(name).length).toBeGreaterThan(0); }
+  const dialog = await askToUninstall(page, name);
+  await expect(dialog).toContainText(windows ? path.dirname(program) : program);
+  await page.screenshot({ path: path.join(shots, `real-uninstall-${app}-${process.platform}.png`) });
+  await dialog.getByRole('button', { name: UNINSTALL }).click({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: /已卸载|was uninstalled/ })).toBeVisible({ timeout: 150_000 });
+  expect(windows ? existsSync(path.dirname(program)) && ['the folder', ...readdirSync(path.dirname(program), { recursive: true })] : existsSync(program)).toBe(false);
+  if (windows) { expect(await entries(app)).toEqual([]); expect(shortcuts(name)).toEqual([]); }
+  await expect(page.getByRole('listitem', { name }).getByRole('button', { name: /^(安装|Install)$/ })).toBeVisible({ timeout: 60_000 });
+  say(`${name} was uninstalled`);
+}
+
+let calls = 90_000; // Apart from the numbers of the page.
+/** Windows: with models in its folder a tool is not uninstalled. */
+async function keepsModels(page, name, program) {
+  const inside = path.join(path.dirname(program), 'Models');
+  const call = (method, params) => page.evaluate(([own, id, ...rest]) => window.launcher.call(id, own, ...rest), [OWN, ++calls, method, params])
+    .then(({ result, problem }) => { expect(problem).toBeUndefined(); return result; });
+  const [{ path: before }] = (await call('locations.get', {})).models;
+  await call('locations.set', { kind: 'models', path: inside, keep: true });
+  const dialog = await askToUninstall(page, name);
+  await expect(dialog.getByRole('alert')).toContainText(inside);
+  await expect(dialog.getByRole('button', { name: UNINSTALL })).toBeDisabled();
+  // Nor does the main process do it when the page asks.
+  const refused = () => page.evaluate(path => window.launcher.uninstall('tape-deck', { way: 'quiet', path }).then(answer => answer.problem?.key), program);
+  expect(await refused()).toBe('remove.inside');
+  await dialog.getByRole('button', { name: /^(取消|Cancel)$/ }).click();
+  await call('locations.set', { kind: 'models', path: before, keep: false });
+  rmSync(inside, { recursive: true, force: true, maxRetries: 40, retryDelay: 500 }); // Until kakunouko lets go of it.
+  const songs = path.join(path.dirname(program), '我的 songs');
+  mkdirSync(songs);
+  await expect((await askToUninstall(page, name)).getByRole('alert')).toContainText(songs);
+  expect(await refused()).toBe('remove.inside');
+  await page.keyboard.press('Escape');
+  rmSync(songs, { recursive: true });
+  say('models and songs in its folder are in the way');
+}
+
+/** Windows, with a tool that was installed for all users: its own uninstaller opens, and closing it changes nothing. */
+async function wizard(installer, launcher) {
+  const folder = at('for all'), program = path.join(folder, 'Tape Deck.exe'), uninstaller = path.join(folder, 'Uninstall Tape Deck.exe');
+  const opened = () => [...execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Un_*'], { encoding: 'utf8' }).matchAll(/^"[^"]+","(\d+)"/gm)].map(match => match[1]);
+  execFileSync(installer, ['/S', '/allusers', `/D=${folder}`], { windowsVerbatimArguments: true });
+  try {
+    expect((await entries('tape-deck')).map(entry => [entry.path, entry.all])).toEqual([[program, true]]);
+    const { page } = await open(launcher), dialog = await askToUninstall(page, 'Tape Deck');
+    await expect(dialog).toContainText(/为所有用户安装|installed for all users/);
+    await dialog.getByRole('button', { name: /^(打开卸载程序|Open the uninstaller)$/ }).click();
+    await until('its own uninstaller is open', () => opened().length > 0, 30);
+    await new Promise(resolve => setTimeout(resolve, 8000)); // Longer than what counts as closed.
+    await expect(dialog).toContainText(/正在卸载|Uninstalling/);
+    for (const pid of opened()) execFileSync('taskkill', ['/F', '/PID', pid], { stdio: 'ignore' });
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByRole('main')).toContainText(program);
+    expect(existsSync(program)).toBe(true);
+    say('closing it changed nothing');
+  } finally {
+    stopAll();
+    execFileSync(uninstaller, ['/allusers', '/S']);
+    await until('the one for all users is gone', async () => !(await entries('tape-deck')).length && !existsSync(program), 60);
+  }
+}
+
 const DOWNLOAD = /^(下载更新|Download)/, INSTALL = /^(重启并安装|Restart and install)$/;
 try {
   const version = await offer();
@@ -161,7 +240,18 @@ try {
     await expect(again.page.getByRole('main')).toContainText('9.0.0');
     await expect(again.page.getByRole('main')).toContainText(program);
     say('it is still known');
+    if (windows) {
+      const songs = path.join(path.dirname(program), 'songs.txt');
+      writeFileSync(songs, 'x');
+      execFileSync(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), ['--updated', '/S']);
+      expect(existsSync(program)).toBe(true);
+      say(`an update ${existsSync(songs) ? 'keeps' : 'deletes'} what is not its own`); // Which is why the launcher looks first.
+      rmSync(songs, { force: true });
+      await keepsModels(again.page, 'Tape Deck', program);
+    }
+    await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program);
     stopAll();
+    if (windows) await wizard(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), launcher);
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   const { page } = await open(launcher);
@@ -206,12 +296,18 @@ try {
     say(`Tape Deck went from ${had} to ${wanted}`);
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
     await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();
-    await installFrom(again, 'Rift Frame');
+    const rift = await installFrom(again, 'Rift Frame');
     await expect(again.page.getByRole('main')).toContainText(/H3 模型权重|H3 model weights/, { timeout: 60_000 }); // From the package, as it has not run yet.
     if (windows) { // An AppImage would need another setting to run in a container.
       await again.page.getByRole('button', { name: INSTALLED }).click();
       await until('Rift Frame runs', () => execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Rift Frame.exe'], { encoding: 'utf8' }).includes('Rift Frame.exe'));
+      const dialog = await askToUninstall(again.page, 'Rift Frame');
+      await expect(dialog).toContainText(/正在运行|is running/);
+      await dialog.getByRole('button', { name: /^(取消|Cancel)$/ }).click();
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      execFileSync('taskkill', ['/F', '/T', '/IM', 'Rift Frame.exe'], { stdio: 'ignore' });
     }
+    await uninstallFrom(again.page, 'Rift Frame', 'rift-frame', rift);
   }
   say('done');
 } finally {

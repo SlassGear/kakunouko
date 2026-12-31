@@ -4,9 +4,9 @@ import { scene } from './art';
 import { Button } from './components/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './components/dialog';
 import { RadioGroup, RadioGroupItem } from './components/radio-group';
-import { OWN_PAGE, type Info, type Locale, type Settings, type Theme } from './host';
+import { ask, host, OWN_PAGE, type Info, type Locale, type Settings, type Theme } from './host';
 import type { T } from './text';
-import { Trouble } from './parts';
+import { Section, Trouble } from './parts';
 import { UpdatePart } from './tools';
 
 /** A small picture of a look, in its own colours whatever the present look is. */
@@ -24,8 +24,9 @@ const pictures: Record<Theme, ReactNode> = {
 };
 
 export function SettingsDialog({ info, problem, t, onChange, onClose }: { info: Info; problem: Problem | null; t: T; onChange(change: Partial<Settings>): void; onClose(): void }) {
+  const windows = info.platform === 'win32';
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent name="settings" className="max-w-[min(38rem,calc(100%-3rem))] p-6">
+    <DialogContent name="settings" className="max-w-[min(38rem,calc(100%-3rem))] p-6 pb-0">
       <div className="mb-5 flex items-center justify-between"><DialogTitle>{t('settings')}</DialogTitle><DialogClose asChild><Button variant="ghost">{t('close')}</Button></DialogClose></div>
       {problem && <div className="mb-5"><Trouble problem={problem} locale={info.locale} /></div>}
       <p id="look" className="mb-2 text-sm font-medium">{t('theme')}</p>
@@ -42,7 +43,10 @@ export function SettingsDialog({ info, problem, t, onChange, onClose }: { info: 
         </select>
       </label>
       <UpdatePart app={info.own} version={info.version} page={OWN_PAGE} note={t('noUpdates')} locale={info.locale} t={t} />
-      <p className="text-xs leading-relaxed text-muted-foreground">{t('aboutNote')}</p>
+      <Section title={t('uninstallOwn')}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3"><p className="min-w-60 flex-1 text-muted-foreground">{t('aboutNote')}{!windows && ` ${t('uninstallOwnFile')}`}</p>
+          <Button onClick={() => ask(windows ? host.systemApps() : host.reveal(info.own))}>{t(windows ? 'systemApps' : 'reveal')}</Button></div>
+      </Section>
     </DialogContent>
   </Dialog>;
 }

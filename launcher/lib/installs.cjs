@@ -61,28 +61,38 @@ function registryKey(app) {
   return hash.toString('hex', 0, 16).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
+const valueIn = (text, name) => new RegExp(`^"${name}"="(.*)"\\r?$`, 'm').exec(text)?.[1].replace(/\\(.)/g, '$1') ?? '';
+
 /** What an exported key says: {path, version}, or null. */
 function readEntry(text) {
-  const value = name => new RegExp(`^"${name}"="(.*)"\\r?$`, 'm').exec(text)?.[1].replace(/\\(.)/g, '$1') ?? '';
-  const program = /^"(.+)\\Uninstall ([^\\"]+\.exe)"/.exec(value('UninstallString'));
-  return program && { path: `${program[1]}\\${program[2]}`, version: value('DisplayVersion') };
+  const program = /^"(.+)\\Uninstall ([^\\"]+\.exe)"/.exec(valueIn(text, 'UninstallString'));
+  return program && { path: `${program[1]}\\${program[2]}`, version: valueIn(text, 'DisplayVersion') };
 }
 
-/** The installation that Windows knows of. `reg query` would garble names in other scripts, so it writes a file. */
-async function inRegistry(app, temp) {
-  if (!windows) return null;
+/** An exported key, or '' without it. `reg query` would garble names in other scripts, so it writes a file. */
+async function exported(key, app, temp) {
   const file = path.join(temp, `.registry-${app}-${++looks}.reg`);
-  for (const root of ['HKCU', 'HKLM']) {
-    try {
-      const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${registryKey(app)}`;
-      await new Promise((resolve, reject) => execFile('reg', ['export', key, file, '/y'], { windowsHide: true, timeout: 10_000 }, error => (error ? reject(error) : resolve())));
-      const entry = readEntry(fs.readFileSync(file, 'utf16le'));
-      if (entry && fs.existsSync(entry.path)) return entry;
-    } catch { /* It is not installed there. */ } finally {
-      fs.rmSync(file, { force: true });
-    }
+  try {
+    await new Promise((resolve, reject) => execFile('reg', ['export', key, file, '/y'], { windowsHide: true, timeout: 10_000 }, error => (error ? reject(error) : resolve())));
+    return fs.readFileSync(file, 'utf16le');
+  } catch {
+    return '';
+  } finally {
+    fs.rmSync(file, { force: true });
   }
-  return null;
+}
+
+/**
+ * What Windows was told of the installations of `app`: {path, version, all, folder}. `all`: for all users of the computer.
+ * `folder` is the one that the uninstaller deletes. The program may be gone.
+ */
+async function entriesOf(app, temp) {
+  if (!windows) return [];
+  const rows = await Promise.all(['HKCU', 'HKLM'].map(async root => {
+    const entry = readEntry(await exported(`${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${registryKey(app)}`, app, temp));
+    return entry && { ...entry, all: root === 'HKLM', folder: valueIn(await exported(`${root}\\Software\\${registryKey(app)}`, app, temp), 'InstallLocation') };
+  }));
+  return rows.filter(Boolean);
 }
 
 /** Tells whether a program was replaced. */
@@ -120,9 +130,15 @@ class Installs {
     this.#write(all => ({ ...all, [app]: { path: program, version, before: versionIn(this.shared, app), mark: markOf(program) } }));
   }
 
+  /** It was uninstalled. */
+  forget(app) {
+    delete this.registry[app];
+    if (this.read()[app]) this.#write(({ [app]: _, ...rest }) => rest);
+  }
+
   async lookUp(apps, temp) {
     const turn = this.turn = (this.turn ?? 0) + 1;
-    const rows = await Promise.all(apps.map(async app => [app, await inRegistry(app, temp)]));
+    const rows = await Promise.all(apps.map(async app => [app, (await entriesOf(app, temp)).find(entry => fs.existsSync(entry.path))]));
     if (turn === this.turn) this.registry = Object.fromEntries(rows.filter(([, row]) => row));
   }
 
@@ -144,4 +160,4 @@ class Installs {
   }
 }
 
-module.exports = { reaches, Installs, defaultFolder, programIn, mustBeFree, setUp, registryKey, readEntry };
+module.exports = { reaches, Installs, defaultFolder, programIn, mustBeFree, setUp, registryKey, readEntry, valueIn, entriesOf };

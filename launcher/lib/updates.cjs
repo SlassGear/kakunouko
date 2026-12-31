@@ -3,8 +3,10 @@ const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
+const path = require('node:path');
 const { ALONE } = require('./sessions.cjs');
 const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
+const { foreignIn } = require('./removal.cjs');
 
 const NOTHING = '0.0.0'; // Older than every release.
 const TARGET = process.arch !== 'x64' ? '' : { win32: 'windows-x64-nsis', linux: 'linux-x64-appimage' }[process.platform] ?? '';
@@ -13,6 +15,12 @@ async function sha512Of(file) {
   const hash = createHash('sha512');
   for await (const block of createReadStream(file)) hash.update(block);
   return hash.digest('base64');
+}
+
+/** On Windows an update deletes the whole folder of the old version, with all that somebody put there. */
+function mustBeOwn(tool, foreign = process.platform === 'win32' ? foreignIn : () => []) {
+  const files = foreign(tool.path);
+  if (files.length) throw problem('update.inside', files.join('\n'), { path: path.dirname(tool.path), names: files.map(file => path.basename(file)).join(', ') });
 }
 
 /** Puts the checked installer in the place of the tool. On Windows it also starts the tool. */
@@ -48,8 +56,8 @@ async function install(tool, file, sha512) {
  * installed until the tool says so itself, `after(app)` runs once a tool was replaced.
  */
 class Updates {
-  constructor({ createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own }) {
-    Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own });
+  constructor({ createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own, mustBeOwn: check = mustBeOwn }) {
+    Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own, mustBeOwn: check });
     tasks.on('cancel', task => this.changed(task.app)); // One that waits is not in the list of its tool any more.
     this.all = new Map();
     this.places = new Map(); // Where a new tool goes, as it was when the user started it.
@@ -76,7 +84,7 @@ class Updates {
         if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
         return await isRunning(tool.path) ? 'tool-open' : null;
       },
-      shutdown: self ? this.own.shutdown : async () => {},
+      shutdown: self ? async () => { if (this.own.path) this.mustBeOwn(this.own); await this.own.shutdown(); } : async () => {},
       managed: self ? undefined : fresh ? {
         version: () => NOTHING,
         target: TARGET,
@@ -99,7 +107,7 @@ class Updates {
         install: async (file, sha512, still) => {
           const tool = this.find(app), { version } = updater.state;
           // Holding may have waited for a whole move.
-          if (await this.hold(app, async () => await still() && (await install(tool, file, sha512), true)) === false) return false;
+          if (await this.hold(app, async () => await still() && (this.mustBeOwn(tool), await install(tool, file, sha512), true)) === false) return false;
           await this.installed(app, { path: tool.path, version });
           await this.after(app);
           return undefined;
@@ -149,7 +157,11 @@ class Updates {
     return done.finally(() => this.changed(app));
   }
 
-  download(app) { return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download()); }
+  download(app) {
+    const now = app === this.own.app ? this.own : this.find(app);
+    if (now?.path) this.mustBeOwn(now); // Before a long download.
+    return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download());
+  }
   async prepareGoBack(app) {
     const wanted = await this.#get(app).previous();
     return this.#fetch(app, 'update', wanted?.version ?? '', updater => updater.prepareGoBack());

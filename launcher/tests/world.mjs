@@ -41,7 +41,7 @@ export async function world() {
     response.writeHead(start ? 206 : 200, { 'Content-Length': data.length - start, ...start && { 'Content-Range': `bytes ${start}-${data.length - 1}/${data.length}` } });
     for (let i = start; i < data.length && !response.destroyed; i += 65536) {
       response.write(data.subarray(i, i + 65536));
-      if (it.slow) await new Promise(resolve => setTimeout(resolve, 60));
+      if (it.slow) await new Promise(resolve => setTimeout(resolve, it.slow === true ? 60 : it.slow));
     }
     response.end();
   });
@@ -66,27 +66,30 @@ export async function world() {
     return file;
   }
 
+  /** In `resources`, as the folder itself holds only what a package does. */
+  const beside = (program, end) => { const folder = path.join(path.dirname(program), 'resources'); mkdirSync(folder, { recursive: true }); return path.join(folder, end === 'log.txt' ? end : path.basename(program) + end); };
+
   /** What a tool finds next to it when it is opened. Its log is there too. */
   it.prepare = (program, app, features) => {
-    const log = path.join(path.dirname(program), 'log.txt');
+    const log = beside(program, 'log.txt');
     writeFileSync(log, '');
-    writeFileSync(program + '.json', JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, {}), log }));
+    writeFileSync(beside(program, '.json'), JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, {}), log }));
     return () => readFileSync(log, 'utf8');
   };
 
   /** Puts a tool on the computer and opens it once. */
   it.addTool = (app, features, { stay = false, version = '1.0.0', titles = {} } = {}) => {
-    const folder = at('tools', app), program = path.join(folder, windows ? 'Tool.exe' : 'Tool.AppImage'), log = path.join(folder, 'log.txt');
+    const folder = at('tools', app), program = path.join(folder, windows ? 'Tool.exe' : 'Tool.AppImage'), log = beside(program, 'log.txt');
     mkdirSync(folder, { recursive: true });
     cpSync(bin(`tool-${version}`), program);
     chmodSync(program, 0o755);
     if (windows) writeFileSync(path.join(folder, 'Uninstall Tool.exe'), '');
-    const config = more => writeFileSync(program + '.json', JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, titles), log, ...more }));
+    const config = more => writeFileSync(beside(program, '.json'), JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, titles), log, ...more }));
     config({});
     execFileSync(program, { env });
     writeFileSync(log, '');
     config({ stay });
-    return { program, folder, lock: at(`${app}.components.json`), log: () => readFileSync(log, 'utf8'), quit: () => writeFileSync(program + '.quit', '') };
+    return { program, folder, lock: at(`${app}.components.json`), log: () => readFileSync(log, 'utf8'), quit: () => writeFileSync(beside(program, '.quit'), '') };
   };
 
   /** The kakunouko of a tool, apart from the launcher. */

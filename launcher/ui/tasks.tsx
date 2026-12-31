@@ -64,7 +64,7 @@ export function TaskList({ tasks, own, ...x }: Shared & { tasks: Task[]; own: st
                   <span className={task.state === 'failed' ? 'text-destructive' : ''}>{now(task, t)}</span>
                 </p>
               </div>
-              {isActive(task) && <Button disabled={task.stopping} onClick={() => ask(host.cancelTask(task.id))}>{t('cancel')}</Button>}
+              {isActive(task) && !task.fixed && <Button disabled={task.stopping} onClick={() => ask(host.cancelTask(task.id))}>{t('cancel')}</Button>}
             </div>
             {task.state === 'running' && <>
               <Progress value={partOf(task)} aria-label={what(task, x)} />

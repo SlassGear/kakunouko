@@ -139,13 +139,13 @@ test('renewing lets calls in progress finish', async () => {
 function updates(own, more = {}) {
   const tasks = new Tasks(), options = {}, holds = [];
   const it = new Updates({
-    tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, shutdown: async () => {} },
+    tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, path: '/own/launcher', shutdown: async () => { holds.push('shutdown'); } },
     hold: async (app, action) => { holds.push(`hold ${app}`); try { return await action(); } finally { holds.push(`free ${app}`); } },
     createUpdater: o => {
       options[o.kit.info.app] = o;
       return { state: { state: 'ready' }, notices: [], onChange: () => () => {}, cancel() {}, download: async () => { holds.push('download'); return { state: 'ready' }; }, previous: async () => null };
     },
-    ...more,
+    mustBeOwn() {}, ...more,
   });
   return { it, tasks, options, holds };
 }
@@ -240,4 +240,31 @@ test('a cancel during the installation counts when the update has to wait again'
   await assert.rejects(done, { key: 'cancelled' });
   assert.equal(cancelled, 1);
   assert.equal(tasks.list[0].state, 'cancelled');
+});
+
+test('a fixed task cannot be cancelled', async () => {
+  const tasks = new Tasks();
+  let finish;
+  const done = tasks.run({ app: 'deck', name: 'uninstall', queued: false, fixed: true }, signal => new Promise(resolve => { finish = () => resolve(signal.aborted); }));
+  tasks.cancel(tasks.list[0].id);
+  assert.equal(tasks.list[0].stopping, false);
+  finish();
+  assert.equal(await done, false);
+});
+
+test('an update stops at what somebody put into the folder, before the download and before the installation', async () => {
+  let files = ['/deck/songs'];
+  const { it, options, holds } = updates('launcher', { mustBeOwn: () => { if (files.length) throw failure('update.inside'); } });
+  assert.throws(() => it.download('x'), { key: 'update.inside' });
+  assert.deepEqual(holds, []);
+  await it.get('x');
+  await assert.rejects(options.x.managed.install('/none', '', async () => true), { key: 'update.inside' });
+  assert.throws(() => it.download('launcher'), { key: 'update.inside' });
+  await it.get('launcher');
+  await assert.rejects(options.launcher.shutdown(), { key: 'update.inside' });
+  files = [];
+  await options.launcher.shutdown();
+  assert.deepEqual(holds, ['hold x', 'free x', 'shutdown']);
+  await it.download('x');
+  assert.ok(holds.includes('download'));
 });
