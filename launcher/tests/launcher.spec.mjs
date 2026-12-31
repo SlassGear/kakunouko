@@ -312,6 +312,7 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   await button('重试').click();
   await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // This one has no list for the launcher.
   expect(existsSync(placed(it.at('other'), 'Rift Frame'))).toBe(true);
+  await expect(run.page.getByTestId('task-strip')).toHaveCount(0); // Or leaving asks first.
 });
 
 test('a new place is for the next tool, not for the one that is on its way', async () => {
@@ -340,6 +341,7 @@ test('a new place is for the next tool, not for the one that is on its way', asy
   it.slow = false;
   await expect.poll(() => [placed(first, 'Tape Deck'), placed(second, 'Rift Frame')].map(existsSync), { timeout: 20_000 }).toEqual([true, true]);
   expect(existsSync(placed(second, 'Tape Deck'))).toBe(false);
+  await expect(run.page.getByTestId('task-strip')).toHaveCount(0); // Or leaving asks first.
 });
 
 test('go back to an installer that is still there, without any address', async () => {
