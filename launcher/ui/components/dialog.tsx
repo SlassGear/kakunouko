@@ -2,6 +2,7 @@
 import { useState, type ComponentProps } from 'react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { cn } from './cn';
+import { focusQuietly } from './tooltip';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogClose = DialogPrimitive.Close;
@@ -19,7 +20,7 @@ export function DialogContent({ name, className, children, ...props }: Component
         event.preventDefault();
         if (document.querySelector('[role=dialog]') || document.activeElement !== document.body) return; // Another dialog or the next page took over.
         const target = before?.isConnected ? before : document.querySelector(`[data-dialog="${name}"]`);
-        if (target !== document.body) (target as HTMLElement | null)?.focus();
+        if (target !== document.body) focusQuietly(target);
       }}
       className={cn('no-drag fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-3rem)] w-full max-w-[calc(100%-3rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95', className)}
       {...props}>

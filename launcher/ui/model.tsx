@@ -2,6 +2,10 @@ import { useEffect, useRef } from 'react';
 import emblem from '../branding/emblem.svg';
 import { unitOf } from './names';
 
+let awake = true;
+addEventListener('blur', () => { awake = false; });
+addEventListener('focus', () => { awake = true; });
+
 type Machine = ReturnType<typeof import('./slassgear-vi/machines.js').mountMachine>;
 
 /**
@@ -18,19 +22,19 @@ export function Model({ app, lively, className = '' }: { app: string; lively: bo
     import('./slassgear-vi/machines.js').then(({ mountMachine }) => {
       if (gone || !host.current) return;
       machine.current = mountMachine(id, host.current);
-      if (now.current && document.hasFocus()) machine.current.idle(true);
+      if (now.current && awake) machine.current.idle(true);
     }, () => {}); // The name below it still says everything.
     return () => { gone = true; machine.current?.destroy(); machine.current = null; };
   }, [id]);
   useEffect(() => {
     now.current = lively;
-    machine.current?.idle(lively);
+    machine.current?.idle(lively && awake);
     if (!lively) return;
-    machine.current?.act();
+    if (awake) machine.current?.act();
     const rest = () => machine.current?.idle(false), go = () => machine.current?.idle(true);
     addEventListener('blur', rest);
     addEventListener('focus', go);
     return () => { removeEventListener('blur', rest); removeEventListener('focus', go); };
   }, [lively]);
-  return <span ref={host} aria-hidden className={`pointer-events-none block [&>svg]:size-full ${className}`}>{!id && <img src={emblem} alt="" className="size-full" />}</span>;
+  return <span ref={host} aria-hidden className={`pointer-events-none block [&>svg]:size-full ${className}`}>{!id && <img src={emblem} alt="" className="size-full p-[17%]" />}</span>;
 }

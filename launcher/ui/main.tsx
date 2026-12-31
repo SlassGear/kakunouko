@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowLeft } from 'lucide-react';
 import { EnvironmentPage, UpdateNotice, type Problem } from '@slassgear/libkakunouko-react';
 import { Button } from './components/button';
-import { TooltipProvider } from './components/tooltip';
+import { focusQuietly, TooltipProvider } from './components/tooltip';
 import { Backdrop, HangarHome, Rail } from './hangar';
 import { ask, entries, host, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
 import { nameOf } from './names';
@@ -66,8 +66,10 @@ function App({ start }: { start: Info }) {
     return () => removeEventListener('keydown', onKey);
   }, []);
   const [unsaved, setUnsaved] = useState<Problem | null>(null);
-  const main = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null), was = useRef(hangar);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [page, managed]);
+  // The buttons of the other layout are gone, and the focus with them.
+  useEffect(() => { if (was.current !== hangar && document.activeElement === document.body) focusQuietly(document.querySelector('nav [aria-current]')); was.current = hangar; }, [hangar]);
   // The button that led to a tool's page is gone there, and so is the one that led back.
   const last = useRef<string | null>(null);
   useEffect(() => {

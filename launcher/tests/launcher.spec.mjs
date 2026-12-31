@@ -382,6 +382,7 @@ for (const theme of ['light', 'slassgear']) test(`the keyboard goes back to wher
   await expect(button('关闭')).toBeFocused();
   await keyboard.press('Escape');
   await expect(button('设置')).toBeFocused();
+  await expect(run.page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
   await button('搜索').press('Enter');
   await keyboard.type('设置');
   await keyboard.press('Enter');
@@ -414,6 +415,14 @@ for (const theme of ['light', 'slassgear']) test(`the keyboard goes back to wher
   await keyboard.type('管理 rift');
   await keyboard.press('Enter');
   await expect(button('返回')).toBeFocused();
+  for (const look of ['深色', 'slassgear']) { // Into the other layout and back, from a button that goes with the old one.
+    await tab('任务').focus();
+    await keyboard.press('Control+k');
+    await keyboard.type(look);
+    await keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => run.page.evaluate(() => document.activeElement.tagName)).toBe('BUTTON');
+  }
   rmSync(it.at('profile/launcher.json'));
   mkdirSync(it.at('profile/launcher.json')); // Cannot be written.
   await button('设置').click();
@@ -436,6 +445,9 @@ test('the machines on the tiles: only the chosen one and the one under the point
   expect([await moves('Rift Frame'), await moves('Tape Deck')]).toEqual([true, false]);
   await run.page.evaluate(() => dispatchEvent(new Event('blur')));
   await expect.poll(() => moves('Rift Frame'), { timeout: 12_000 }).toBe(false); // Once its movement is over.
+  await tile('Shot Rail').hover();
+  expect(await moves('Shot Rail')).toBe(false);
+  await run.page.mouse.move(400, 200);
   await run.page.evaluate(() => dispatchEvent(new Event('focus')));
   expect(await moves('Rift Frame')).toBe(true);
   await tile('Tape Deck').hover();
