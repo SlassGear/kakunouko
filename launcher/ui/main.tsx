@@ -16,6 +16,7 @@ import { latestOf } from './status';
 import { isActive, TaskList, TaskStrip } from './tasks';
 import { translator } from './text';
 import { ToolPage } from './tools';
+import { UninstallDialog, UninstalledNotice, useUninstaller } from './uninstall';
 import { UsageSummary } from './usage';
 import { Sidebar, Workbench } from './workbench';
 import './styles.css';
@@ -98,6 +99,7 @@ function App({ start }: { start: Info }) {
   const x = { locale, t };
   const go = (next: Page) => { setManaged(null); setPage(next); };
   const manage = (app: string) => { setPage('tools'); setManaged(app); setChosen(app); };
+  const uninstaller = useUninstaller(usage, () => go('tools'));
   const change = (part: Partial<Settings>) => { setUnsaved(null); ask(host.settings(part)).then(saved => setInfo(now => ({ ...now, ...saved })), setUnsaved); };
   const shown = chosen && (entries.some(e => e.app === chosen) || views.some(v => v.tool.app === chosen)) ? chosen : latestOf(views)?.tool.app ?? entries[0]!.app;
   const navigation = { page, managed: inside ? managed : null, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
@@ -119,8 +121,9 @@ function App({ start }: { start: Info }) {
           <div className={stage ? 'flex min-h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
             <div className={`space-y-3 empty:hidden ${stage ? 'shrink-0 px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
               <UpdateNotice updates={updatesOf(info.own, pageOf(OWN_PAGE, locale))} locale={locale} name={t('name')} />
+              <UninstalledNotice uninstaller={uninstaller} onUsage={() => go('shared')} t={t} />
             </div>
-            {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} {...x} />
+            {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} uninstall={() => uninstaller.ask(tool.app)} {...x} />
               : fresh ? <InstallPage key={fresh} app={fresh} windows={info.platform === 'win32'} {...x} />
               : hangar ? <div className="flex min-h-[26rem] flex-1 shrink-0 flex-col"><HangarHome views={views} installable={installable} setups={setups} chosen={shown} onChoose={setChosen} opener={opener} manage={manage} {...x} /></div>
                 : <Workbench views={views} installable={installable} setups={setups} opener={opener} manage={manage} {...x} />)}
@@ -136,7 +139,9 @@ function App({ start }: { start: Info }) {
       </div>
     </div>
     {dialog === 'settings' && <SettingsDialog info={info} problem={unsaved} t={t} onChange={change} onClose={() => setDialog(null)} />}
-    {dialog === 'search' && <SearchDialog views={views} installable={installable} opener={opener} go={go} manage={manage} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
+    {dialog === 'search' && <SearchDialog views={views} installable={installable} opener={opener} go={go} manage={manage} uninstall={uninstaller.ask} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
+    {uninstaller.asked && <UninstallDialog key={uninstaller.asked} app={uninstaller.asked} uninstaller={uninstaller} tasks={tasks} windows={info.platform === 'win32'}
+      onTasks={() => { uninstaller.close(); go('tasks'); }} onMove={() => { uninstaller.close(); go('shared'); }} {...x} />}
   </TooltipProvider></Hangar>;
 }
 

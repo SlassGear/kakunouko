@@ -241,3 +241,13 @@ test('a cancel during the installation counts when the update has to wait again'
   assert.equal(cancelled, 1);
   assert.equal(tasks.list[0].state, 'cancelled');
 });
+
+test('a fixed task cannot be cancelled', async () => {
+  const tasks = new Tasks();
+  let finish;
+  const done = tasks.run({ app: 'deck', name: 'uninstall', queued: false, fixed: true }, signal => new Promise(resolve => { finish = () => resolve(signal.aborted); }));
+  tasks.cancel(tasks.list[0].id);
+  assert.equal(tasks.list[0].stopping, false);
+  finish();
+  assert.equal(await done, false);
+});

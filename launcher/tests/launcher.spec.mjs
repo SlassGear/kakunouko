@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { bin, packaged, world } from './world.mjs';
@@ -679,6 +679,181 @@ test('the machines on the tiles: only the chosen one and the one under the point
   expect(run.errors).toEqual([]);
 });
 
+const linux = process.platform === 'linux';
+const uninstalling = name => run.page.getByRole('dialog', { name: `卸载 ${name}？` });
+const askToUninstall = async name => {
+  await button('管理', await shown(name)).click();
+  await button('卸载…', region('卸载')).click();
+  await expect(uninstalling(name)).toBeVisible();
+};
+
+for (const theme of ['light', 'slassgear']) test(`uninstall a tool, and what it used stays: ${theme}`, async () => {
+  test.skip(!linux, 'With real installers in real-update.mjs');
+  it.setReleases({ 'rift-frame': release('rift-frame') });
+  const rift = it.addTool('rift-frame', both);
+  await it.useSite(rift.lock);
+  await it.kakunouko(rift.lock, 'install');
+  run = await it.start({ theme });
+  await askToUninstall('Rift Frame');
+  const dialog = uninstalling('Rift Frame');
+  await expect(button('取消', dialog)).toBeFocused();
+  await expect(dialog).toContainText(rift.program);
+  await expect(dialog).toContainText('移到回收站');
+  await expect(dialog).toContainText(/只有它在用的有 [\d.]+ MB/);
+  const [size] = /[\d.]+ MB/.exec(await dialog.textContent());
+  await run.shot(`uninstall-${theme}`);
+  await run.page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(button('卸载…')).toBeFocused();
+  expect(existsSync(rift.program)).toBe(true);
+
+  await button('卸载…').click();
+  await button('卸载', dialog).click();
+  const notice = run.page.getByRole('status').filter({ hasText: 'Rift Frame 已卸载' });
+  await expect(notice).toContainText(`占用 ${size}`);
+  await expect(dialog).toHaveCount(0);
+  await expect(button('知道了')).toBeFocused();
+  expect(existsSync(rift.program)).toBe(false);
+  expect(existsSync(it.at('home/.local/share/Trash/files/Tool.AppImage'))).toBe(true);
+  await expect(button('安装', await shown('Rift Frame'))).toBeVisible();
+  await run.shot(`uninstalled-${theme}`);
+  await button('查看可清理的内容').click();
+  await expect(notice).toHaveCount(0);
+  await expect(run.page.getByRole('main')).toContainText(`${size} 可以清理`);
+  expect(run.errors).toEqual([]);
+
+  await run.app.close();
+  run = await it.start({ theme });
+  await button('安装', await shown('Rift Frame')).click();
+  await run.page.getByRole('button', { name: /^安装 \(/ }).click();
+  const program = placed(it.at('home/Applications'), 'Rift Frame');
+  await expect(button('打开')).toBeVisible();
+  const log = it.prepare(program, 'rift-frame', both);
+  await button('打开').click();
+  await expect.poll(log).toContain('1.1.0 ');
+  await tab('工具').click();
+  await expect(await shown('Rift Frame')).toContainText('内容已就绪'); // Nothing has to be downloaded again.
+});
+
+test('a tool that runs or has work to do is not uninstalled', async () => {
+  test.skip(!linux, 'There it has to be in the registry');
+  const rift = it.addTool('rift-frame', both, { stay: true });
+  await it.useSite(rift.lock);
+  run = await it.start();
+  await button('打开', row('Rift Frame')).click();
+  await expect.poll(rift.log).toContain('1.0.0 ');
+  await askToUninstall('Rift Frame');
+  const dialog = uninstalling('Rift Frame'), go = button('卸载', dialog);
+  await expect(dialog).toContainText('请先保存并关闭它');
+  await expect(go).toBeDisabled();
+  await run.shot('uninstall-running');
+  rift.quit();
+  await expect(go).toBeEnabled();
+  await expect(dialog).not.toContainText('请先保存并关闭它');
+
+  // Opened again right before the click. The page may say what it likes.
+  const agreed = { way: 'trash', path: rift.program };
+  const refused = change => run.page.evaluate(([app, how]) => window.launcher.uninstall(app, how).then(answer => answer.problem?.key), ['rift-frame', { ...agreed, ...change }]);
+  const tool = spawn(rift.program, [], { env: it.env, stdio: 'ignore' }), ended = new Promise(resolve => tool.once('close', resolve));
+  await expect.poll(rift.log).toMatch(/1\.0\.0 .*\n.*1\.0\.0 /);
+  expect(await refused({})).toBe('remove.running');
+  rift.quit();
+  await ended;
+  for (const change of [{ way: 'quiet' }, { way: 'manual' }, { path: it.at('shared') }]) expect(await refused(change)).toBe('remove.changed');
+  await button('取消', dialog).click();
+
+  it.slow = true;
+  await button('安装', region('运行环境与模型')).click();
+  await expect(run.page.getByTestId('task-strip')).toBeVisible();
+  await button('卸载…').click();
+  await expect(dialog).toContainText('有任务还没完成');
+  await expect(go).toBeDisabled();
+  expect(await refused({})).toBe('remove.busy');
+  await button('查看任务', dialog).click();
+  await button('取消').click();
+  await expect(run.page.getByRole('main')).toContainText('已取消');
+  expect(existsSync(rift.program)).toBe(true);
+  expect(run.errors).toEqual([]);
+});
+
+test('only what no other tool needs is counted as its own', async () => {
+  test.skip(!linux, 'There it has to be in the registry');
+  const rift = it.addTool('rift-frame', both);
+  it.addTool('shot-rail', { upscale: ['main'] });
+  await it.useSite(rift.lock);
+  await it.kakunouko(rift.lock, 'install');
+  run = await it.start();
+  await expect(run.page.getByTestId('usage-meter')).toBeVisible();
+  await askToUninstall('Rift Frame');
+  await expect(uninstalling('Rift Frame')).toContainText('模型和运行环境、你的项目和设置');
+});
+
+test('a tool that cannot go to the trash stays, and nothing else starts meanwhile', async () => {
+  test.skip(!linux, 'There it has to be in the registry');
+  const rift = it.addTool('rift-frame', both);
+  run = await it.start();
+  await run.app.evaluate(({ shell }) => { shell.trashItem = () => new Promise((_, reject) => { globalThis.fail = () => reject(new Error('no trash here')); }); });
+  await run.page.keyboard.press('Control+k');
+  await run.page.getByRole('combobox').fill('卸载 rift');
+  await run.page.keyboard.press('Enter');
+  const dialog = uninstalling('Rift Frame');
+  await button('卸载', dialog).click();
+  await expect(dialog.getByRole('status')).toHaveText('正在卸载…');
+  const keys = await run.page.evaluate(() => Promise.all([window.launcher.open('rift-frame'), window.launcher.uninstall('rift-frame', {}), window.launcher.updates('rift-frame', 'download'),
+    window.launcher.call(9001, 'rift-frame', 'install', {}), window.launcher.call(9002, 'kakunouko-launcher', 'locations.set', { kind: 'models', path: '/x' })]).then(all => all.map(answer => answer.problem?.key)));
+  expect(keys).toEqual(Array(5).fill('tool.removing'));
+  await button('关闭', dialog).click(); // It goes on, and says how it ended.
+  await tab('任务').click();
+  await expect(run.page.getByRole('listitem')).toContainText('卸载');
+  await expect(button('取消')).toHaveCount(0);
+  await run.app.evaluate(() => globalThis.fail());
+  await expect(dialog).toContainText(`程序还在 ${rift.program}`);
+  await expect(button('打开所在文件夹', dialog)).toBeVisible();
+  await run.shot('uninstall-failed');
+  expect(existsSync(rift.program)).toBe(true);
+  await run.app.evaluate(({ shell }, from) => { shell.trashItem = async file => process.getBuiltinModule('fs').renameSync(file, `${from}.trashed`); }, rift.program);
+  await button('重试', dialog).click();
+  await expect(run.page.getByRole('status').filter({ hasText: 'Rift Frame 已卸载。' })).toBeVisible();
+  await expect(row('Rift Frame')).not.toContainText('版本 1.0.0');
+  expect(run.errors).toEqual([]);
+});
+
+test('a copy that has no uninstaller shows its folder, and what must not go with it', async () => {
+  const rift = it.addTool('rift-frame', both), folder = it.at('unpacked'), program = path.join(folder, process.platform === 'win32' ? 'Tool.exe' : 'tool');
+  mkdirSync(path.join(folder, 'resources'), { recursive: true });
+  cpSync(rift.program, program);
+  it.prepare(program, 'rift-frame', both);
+  execFileSync(program, { env: it.env });
+  rmSync(rift.folder, { recursive: true });
+  run = await it.start();
+  await askToUninstall('Rift Frame');
+  const dialog = uninstalling('Rift Frame');
+  await expect(dialog).toContainText('不能在这里自动卸载');
+  await expect(dialog.getByText(folder, { exact: true })).toBeVisible();
+  await expect(button('卸载', dialog)).toHaveCount(0);
+  await expect(button('打开 Windows 已安装的应用', dialog)).toHaveCount(linux ? 0 : 1);
+  await run.shot('uninstall-by-hand');
+  await button('关闭', dialog).click();
+
+  await it.kakunouko(rift.lock, 'locations', 'set', 'models', path.join(folder, 'my models'));
+  await button('卸载…').click();
+  await expect(dialog.getByRole('alert')).toContainText(path.join(folder, 'my models'));
+  await run.shot('uninstall-inside');
+  await button('去搬移', dialog).click();
+  await expect(tab('共用内容')).toHaveAttribute('aria-current', 'page');
+  expect(existsSync(program)).toBe(true);
+  expect(run.errors).toEqual([]);
+});
+
+test('uninstalling the launcher itself is up to the system', async () => {
+  run = await it.start();
+  await run.app.evaluate(({ shell }) => { shell.showItemInFolder = file => { globalThis.asked.push(file); }; });
+  await button('设置').click();
+  await button(linux ? '打开所在文件夹' : '打开 Windows 已安装的应用', region('卸载格纳库')).click();
+  await expect.poll(run.asked).toHaveLength(1);
+  if (!linux) expect(await run.asked()).toEqual(['ms-settings:appsfeatures']);
+});
+
 test('the side bar knows of content that another tool installed', async () => {
   const rift = it.addTool('rift-frame', both);
   it.addTool('shot-rail', { upscale: ['main'] });
@@ -753,6 +928,10 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
       await button(zh ? '打开下载页' : 'Open the download page').click();
       expect((await run.asked()).at(-1)).toBe(`https://slassgear.com/${zh ? '' : 'en/'}downloads/#h3-offline-win`);
       await picture('tool-offline');
+      await button(zh ? '卸载…' : 'Uninstall…').click();
+      await expect(run.page.getByRole('dialog')).toContainText(process.platform === 'win32' ? (zh ? '不能在这里自动卸载' : 'cannot be uninstalled from here') : zh ? '会保留' : 'Kept');
+      await picture('uninstall');
+      await run.page.keyboard.press('Escape');
       await tab(zh ? '工具' : 'Tools').click();
       await button(zh ? '管理' : 'Manage', await shown('The Silent Cartographer')).click();
       await expect(region(zh ? '体检' : 'Check-up')).toBeVisible();

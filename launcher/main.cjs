@@ -6,7 +6,8 @@ const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
-const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp } = require('./lib/installs.cjs');
+const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp, entriesOf } = require('./lib/installs.cjs');
+const { wayOf, ownPart, insideOf, linksIn, remove } = require('./lib/removal.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -110,6 +111,7 @@ const placeOf = name => updates.placeOf(name) ?? programIn(settings.read().folde
 
 async function open(name) {
   const tool = find(name);
+  notRemoving(name);
   if (!tool.connected) throw problem('tool.offline', `${tool.path} is not connected`, { folder: path.dirname(tool.path) });
   if (tasks.active(name).some(t => t.name === 'install-update' && t.progress === null)) throw problem('tool.updating', `${name} is being updated`);
   await start(tool);
@@ -117,6 +119,55 @@ async function open(name) {
     settings.opened(name);
     send('tools');
   } catch { /* It is open; only the time is not kept. */ }
+}
+
+const removing = new Set();
+function notRemoving(name) {
+  if (removing.has(name)) throw problem('tool.removing', `${name} is being uninstalled`);
+}
+
+/** All that would be lost with a folder that is deleted: the places of shared content, single models, and links. */
+async function placesIn(folder) {
+  const [locations, usage] = await Promise.all([sessions.call(OWN, 'locations.get'), sessions.call(OWN, 'usage')]);
+  return [...insideOf(folder, [root, ...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]), ...linksIn(folder)];
+}
+
+/** How a tool can be uninstalled, and what is in the way of it. */
+async function removalOf(name) {
+  const { path: program, connected } = find(name);
+  if (!connected) throw problem('tool.offline', `${program} is not connected`, { folder: path.dirname(program) });
+  const way = wayOf(program, await entriesOf(name, app.getPath('userData'))), part = ownPart(program);
+  // Without an answer nobody knows what would be deleted, so nothing is.
+  const [inside, unread] = part === program ? [[], null] : await placesIn(part).then(list => [list, null], error => [[], plain(error)]);
+  return { way, path: program, part, inside, unread, running: await isRunning(program) };
+}
+
+/** Uninstalls the tool in the way that the user agreed to. False: the user closed its uninstaller. */
+async function uninstall(name, agreed) {
+  notRemoving(name);
+  if (tasks.active().some(t => t.app === name || t.name.startsWith('locations.'))) throw problem('remove.busy', `${name} has unfinished tasks`);
+  removing.add(name);
+  try {
+    await Promise.all([sessions.renew(name), sessions.renew(UPDATES + name)]);
+    const now = await removalOf(name);
+    if (now.unread) throw problem(now.unread.key, now.unread.detail, now.unread.values);
+    if (now.inside.length) throw problem('remove.inside', now.inside.join('\n'), { path: now.part });
+    if (now.way === 'manual' || now.way !== agreed.way || now.path !== agreed.path) throw problem('remove.changed', `${now.way} ${now.path}`);
+    if (now.running) throw problem('remove.running', `${now.path} is open`);
+    await tasks.run({ app: name, name: 'uninstall', queued: false, fixed: true }, async () => {
+      if (!await remove(now.path, now.way, { trash: file => shell.trashItem(file), entries: () => entriesOf(name, app.getPath('userData')) })) throw problem('cancelled', 'cancelled');
+    });
+    installs.forget(name);
+    return true;
+  } catch (error) {
+    if (error.key === 'cancelled') return false;
+    throw error;
+  } finally {
+    removing.delete(name);
+    await lookUp().catch(() => {});
+    readTools();
+    send('tools'); // Also when it is still there: it may be another copy now.
+  }
 }
 
 function start(tool) {
@@ -190,7 +241,14 @@ function serve() {
   });
   handle('features', async (name, extract) => featuresOf(await lockFile(name, { extract: extract === true })));
   handle('open', open);
-  handle('reveal', name => shell.showItemInFolder(find(name).path));
+  handle('reveal', name => shell.showItemInFolder(name === OWN ? process.env.APPIMAGE || app.getPath('exe') : find(name).path));
+  handle('removal', removalOf);
+  handle('running', name => isRunning(find(name).path));
+  handle('uninstall', uninstall);
+  handle('systemApps', () => {
+    if (process.platform !== 'win32') throw problem('request.unknown', 'systemApps');
+    return shell.openExternal('ms-settings:appsfeatures');
+  });
   handle('page', address => {
     const url = new URL(address, SITE);
     if (url.origin === new URL(SITE).origin) return shell.openExternal(url.href);
@@ -211,6 +269,8 @@ function serve() {
     const lists = async () => (['usage', 'clean'].includes(method) ? { locks: await listsInReach(tools, locks()) } : {});
     const run = async (signal, report, more) => sessions.call(name, method, { ...params, ...(more ?? await lists()) }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
+      notRemoving(name);
+      if (removing.size && method.startsWith('locations.') && WORK.includes(method)) throw problem('tool.removing', 'A tool is being uninstalled'); // It was checked where they are.
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());
         // A list of a later format must not hide what takes space. Deleting then refuses.
@@ -238,6 +298,7 @@ function serve() {
   handle('updates', (name, action) => {
     if (name !== OWN && !installable(name)) find(name);
     if (action === 'get') return updates.get(name);
+    if (!['check', 'cancel'].includes(action)) notRemoving(name);
     if (['check', 'download', 'cancel', 'install', 'installAndRestart', 'prepareGoBack'].includes(action)) {
       if (action === 'install') {
         if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
@@ -263,7 +324,7 @@ function createWindow() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('close', event => {
-    if (quitting || !tasks.active().length) return;
+    if (quitting || tasks.active().every(task => task.fixed)) return; // An uninstaller goes on by itself.
     event.preventDefault();
     const zh = language(settings.read()) === 'zh-CN';
     dialog.showMessageBox(win, {

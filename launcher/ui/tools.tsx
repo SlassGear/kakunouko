@@ -6,6 +6,7 @@ import { Button } from './components/button';
 import { ask, entryOf, host, pageOf, updatesOf, type Tool } from './host';
 import { nameOf, roleOf } from './names';
 import { Code, colourOf, Logo, Machine, Section, Trouble, useHangar, type Shared } from './parts';
+import { UninstallPart } from './uninstall';
 import { useEnvironmentOf, useUpdateInfo, type Opener } from './state';
 
 /** Checks, downloads and going back. Without an address of release records only what is on this computer. */
@@ -28,7 +29,7 @@ export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: s
   </Section>;
 }
 
-export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; apps: Record<string, string>; opener: Opener }) {
+export function ToolPage({ tool, apps, opener, uninstall, ...x }: Shared & { tool: Tool; apps: Record<string, string>; opener: Opener; uninstall(): void }) {
   const { t, locale } = x;
   const { env, problem, retry } = useEnvironmentOf(tool, Boolean(tool.lock));
   const entry = entryOf(tool.app), hangar = useHangar(), starting = opener.opening.has(tool.app);
@@ -52,6 +53,7 @@ export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; ap
       <div><Button onClick={() => ask(host.page(pageOf(entry.offline!, locale)))}>{t('openDownloads')}<ArrowUpRight className="size-3.5" aria-hidden /></Button></div>
     </Section>}
     {!tool.lock ? <Section title={t('content')}><p className="text-muted-foreground">{t('ownContent')}</p></Section> : problem ? <Trouble problem={problem} locale={locale}><Button onClick={retry}>{t('retry')}</Button></Trouble>
-      : env && <EnvironmentPage key={tool.version} env={env} locale={locale} apps={apps} sections={['components', 'bundle', 'checkup']} layout="cards" />}
+      : env && <div className="pb-7"><EnvironmentPage key={tool.version} env={env} locale={locale} apps={apps} sections={['components', 'bundle', 'checkup']} layout="cards" /></div>}
+    <UninstallPart tool={tool} onAsk={uninstall} {...x} />
   </div>;
 }

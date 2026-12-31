@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Moon, Settings as Gear, Settings2, Sun, SunMoon, Warehouse } from 'lucide-react';
+import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Moon, Settings as Gear, Settings2, Sun, SunMoon, Trash2, Warehouse } from 'lucide-react';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './components/command';
 import { Dialog, DialogContent, DialogTitle } from './components/dialog';
 import { ask, entries, entryOf, host, pageOf, type Theme } from './host';
@@ -14,8 +14,8 @@ const match = (_value: string, typed: string, words: string[] = []) => {
   return within(words[0] ?? '') ? 1 : within(words.join(' ')) ? 0.5 : 0;
 };
 
-export function SearchDialog({ views, installable, opener, go, manage, settings, setTheme, onClose, t, locale }: Shared & {
-  views: View[]; installable: string[]; opener: Opener; go(page: Page): void; manage(app: string): void; settings(): void; setTheme(theme: Theme): void; onClose(): void;
+export function SearchDialog({ views, installable, opener, go, manage, uninstall, settings, setTheme, onClose, t, locale }: Shared & {
+  views: View[]; installable: string[]; opener: Opener; go(page: Page): void; manage(app: string): void; uninstall(app: string): void; settings(): void; setTheme(theme: Theme): void; onClose(): void;
 }) {
   const [typed, setTyped] = useState('');
   const rest = entries.filter(entry => !views.some(view => view.tool.app === entry.app));
@@ -37,6 +37,7 @@ export function SearchDialog({ views, installable, opener, go, manage, settings,
             {views.map(({ tool: { app, connected } }) => item(`open ${app}`, <Logo app={app} size={24} />, t('openTool', { name: nameOf(app) }), namesOf(app), () => opener.open(app), { app, disabled: !connected || opener.opening.has(app) }))}
             {views.map(({ tool: { app } }) => item(`manage ${app}`, <Settings2 className={small} aria-hidden />, t('manageTool', { name: nameOf(app) }), [...namesOf(app), '更新 退回 安装 修复 离线包 体检 update install repair offline bundle check-up'], () => manage(app), { app }))}
             {views.map(({ tool }) => offline(tool.app))}
+            {views.map(({ tool: { app, connected } }) => item(`uninstall ${app}`, <Trash2 className={small} aria-hidden />, t('uninstallName', { name: nameOf(app) }), [...namesOf(app), '卸载 删除 移除 uninstall remove delete'], () => uninstall(app), { app, disabled: !connected }))}
           </CommandGroup>}
           {rest.length > 0 && <CommandGroup heading={t(views.length ? 'more' : 'allTools')}>
             {rest.filter(({ app }) => installable.includes(app)).map(({ app }) => item(`install ${app}`, <Logo app={app} size={24} />, t('installOf', { name: nameOf(app) }), [...namesOf(app), '安装 下载 install download'], () => manage(app), { app }))}

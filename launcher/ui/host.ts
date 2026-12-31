@@ -10,9 +10,12 @@ export interface Tool { app: string; version: string; path: string; lock: string
 export interface Task {
   id: number; app: string; name: string; feature?: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   progress: (Omit<Progress, 'stage'> & { stage: Progress['stage'] | 'closing'; reason?: string; percent?: number }) | null;
-  stopping: boolean; problem?: Problem;
+  stopping: boolean; fixed: boolean; problem?: Problem;
 }
 export interface UpdateInfo { active: boolean; state: UpdateState; notices: Notice[]; previous: { version: string } | null }
+
+/** How a tool can be uninstalled. `part` is what goes: its folder or its one file. `inside` would go with it, `unread` says why nobody knows. */
+export interface Removal { way: 'quiet' | 'wizard' | 'trash' | 'manual'; path: string; part: string; inside: string[]; unread: Problem | null; running: boolean }
 
 type Answer<T> = Promise<{ result?: T; problem?: Problem }>;
 interface Host {
@@ -24,6 +27,10 @@ interface Host {
   features(app: string, extract: boolean): Answer<{ id: string; title?: Text }[]>;
   open(app: string): Answer<void>;
   reveal(app: string): Answer<void>;
+  removal(app: string): Answer<Removal>;
+  running(app: string): Answer<boolean>;
+  uninstall(app: string, agreed: Removal): Answer<boolean>;
+  systemApps(): Answer<void>;
   page(address: string): Answer<void>;
   choose(kind: 'folder' | 'file' | 'save', name?: string): Answer<string | null>;
   call(id: number, app: string, method: string, params: object): Answer<unknown>;

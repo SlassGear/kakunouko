@@ -11,10 +11,10 @@ class Tasks extends EventEmitter {
     this.last = Promise.resolve();
   }
 
-  /** `job(signal, progress)`; a rejection with the key `cancelled` is no failure. */
-  run({ app, name, feature, queued = true }, job) {
+  /** `job(signal, progress)`; a rejection with the key `cancelled` is no failure. Nobody can cancel a `fixed` one. */
+  run({ app, name, feature, queued = true, fixed = false }, job) {
     const stop = new AbortController();
-    const task = { id: this.next++, app, name, feature, state: queued ? 'queued' : 'running', progress: null, stopping: false, stop };
+    const task = { id: this.next++, app, name, feature, state: queued ? 'queued' : 'running', progress: null, stopping: false, fixed, stop };
     this.list = [task, ...this.list].filter((t, i) => i < KEEP || ['queued', 'running'].includes(t.state));
     this.emit('change');
     const change = fields => { Object.assign(task, fields); this.emit('change'); };
@@ -39,7 +39,7 @@ class Tasks extends EventEmitter {
 
   cancel(id) {
     const task = this.list.find(t => t.id === id && ['queued', 'running'].includes(t.state));
-    if (!task) return;
+    if (!task || task.fixed) return;
     if (task.state === 'queued') Object.assign(task, { state: 'cancelled', problem: { key: 'cancelled', detail: 'cancelled', values: {} } }); // It never began.
     else task.stopping = true;
     task.stop.abort();
