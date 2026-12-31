@@ -1,7 +1,8 @@
 // Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, installs a tool
 // and updates itself to the one in release/. With --live it takes what the website offers, then updates an older
 // Tape Deck and installs Rift Frame. On Windows this installs into the current user's account, so it is for CI.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -102,11 +103,14 @@ function stopAll() {
   for (const name of readdirSync(at('t')).filter(name => name.startsWith('.mount_'))) try { execFileSync('fusermount', ['-u', '-z', at('t', name)], { stdio: 'ignore' }); } catch { /* It ended itself. */ }
 }
 
-async function open(program) {
+async function launch(program) {
   const app = await electron.launch({ executablePath: program, args: windows ? [] : ['--no-sandbox', '--ozone-platform=x11'], env, timeout: 60_000 });
-  const page = await app.firstWindow();
-  await page.getByRole('navigation').waitFor();
-  return { app, page };
+  return { app, page: await app.firstWindow() };
+}
+async function open(program) {
+  const launcher = await launch(program);
+  await launcher.page.getByRole('navigation').waitFor();
+  return launcher;
 }
 
 const INSTALLED = /^(打开|Open)$/;
@@ -184,10 +188,12 @@ try {
     expect(answer.ok).toBe(true);
     await pipeline(Readable.fromWeb(answer.body), createWriteStream(at(name)));
     const program = install(at(name), 'My Tape Deck', 'Tape Deck.exe'), entry = at('shared/apps/tape-deck.json');
-    spawn(program, windows ? [] : ['--no-sandbox', '--ozone-platform=x11'], { env, detached: true, stdio: 'ignore' }).unref();
-    await until('Tape Deck was opened once', () => existsSync(entry));
-    const had = json(entry).version, wanted = (await (await fetch(json(path.join(here, 'releases.json'))['tape-deck'][0])).json()).version;
-    expect(had).not.toBe(wanted);
+    const first = await launch(program);
+    // It names itself when somebody turns to its models, as the environment page does.
+    await until('Tape Deck answers', () => first.page.evaluate(() => window.aceStudio.kit(1, 'status', {}).then(() => true, () => false)));
+    await until('Tape Deck named itself', () => existsSync(entry));
+    const had = json(entry).versions[0].version, { version: wanted, files } = await (await fetch(json(path.join(here, 'releases.json'))['tape-deck'][0])).json();
+    expect(TAPE_DECK[0]).toBe(`v${had}`);
     await new Promise(resolve => setTimeout(resolve, 5000));
     stopAll();
     const again = await open(launcher), row = again.page.getByRole('listitem', { name: 'Tape Deck' });
@@ -195,10 +201,13 @@ try {
     await row.getByRole('button', { name: /^(管理|Manage)$/ }).click();
     await again.page.getByRole('button', { name: DOWNLOAD }).click();
     await again.page.getByRole('button', { name: INSTALL }).click({ timeout: 600_000 });
-    await until(`Tape Deck went from ${had} to ${wanted}`, () => json(entry).version === wanted);
+    await expect(again.page.getByRole('main')).toContainText(new RegExp(`(当前版本|Version) ${RegExp.escape(wanted)}`), { timeout: 120_000 });
+    if (!windows) expect(createHash('sha512').update(readFileSync(program)).digest('base64')).toBe(files[target].sha512);
+    say(`Tape Deck went from ${had} to ${wanted}`);
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
     await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();
     await installFrom(again, 'Rift Frame');
+    await expect(again.page.getByRole('main')).toContainText(/H3 模型权重|H3 model weights/, { timeout: 60_000 }); // From the package, as it has not run yet.
     if (windows) { // An AppImage would need another setting to run in a container.
       await again.page.getByRole('button', { name: INSTALLED }).click();
       await until('Rift Frame runs', () => execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Rift Frame.exe'], { encoding: 'utf8' }).includes('Rift Frame.exe'));
