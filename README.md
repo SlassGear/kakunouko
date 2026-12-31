@@ -151,4 +151,4 @@ npm start
 
 ## 许可
 
-[FSL-1.1-MIT](LICENSE)。
+代码采用 [FSL-1.1-MIT](LICENSE)。SlassGear 的名称、标志、动画和机体图片（VI）不在本许可范围内，按 [LICENSE-VI.md](LICENSE-VI.md) 使用。

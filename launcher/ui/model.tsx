@@ -6,7 +6,7 @@ let awake = true;
 addEventListener('blur', () => { awake = false; });
 addEventListener('focus', () => { awake = true; });
 
-type Machine = ReturnType<typeof import('./slassgear-vi/machines.js').mountMachine>;
+type Machine = ReturnType<typeof import('slassgear-vi/sg-01/machines').mountMachine>;
 
 /**
  * The drawn 3D machine of a tool, or the emblem for a tool that is not in our list. Only a `lively`
@@ -19,7 +19,7 @@ export function Model({ app, lively, className = '' }: { app: string; lively: bo
   useEffect(() => {
     if (!id) return;
     let gone = false;
-    import('./slassgear-vi/machines.js').then(({ mountMachine }) => {
+    import('slassgear-vi/sg-01/machines').then(({ mountMachine }) => {
       if (gone || !host.current) return;
       machine.current = mountMachine(id, host.current);
       if (now.current && awake) machine.current.idle(true);
