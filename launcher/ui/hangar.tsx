@@ -1,6 +1,6 @@
 // The SlassGear look: the hangar itself, with the machine of the chosen tool in front.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Download, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings as Gear } from 'lucide-react';
+import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings as Gear } from 'lucide-react';
 import emblem from '../branding/emblem.svg';
 import { isWide, scene } from './art';
 import { Badge } from './components/badge';
@@ -88,11 +88,11 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
           </> : entry && <>
             {entry.open && <Button variant="default" size="lg" onClick={() => site(entry.open!)}>{t('openWeb')}<ArrowUpRight aria-hidden /></Button>}
             <Button variant={entry.open ? 'secondary' : 'default'} size="lg" onClick={() => site(entry.page)}>{t('site')}<ArrowUpRight aria-hidden /></Button>
-            {entry.offline && <Button variant="secondary" size="lg" onClick={() => site(entry.offline!)}><Download aria-hidden />{t('offline')}</Button>}
+            {entry.offline && <Button variant="secondary" size="lg" onClick={() => site(entry.offline!)}>{t('offline')}<ArrowUpRight aria-hidden /></Button>}
           </>}
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : !views.length && t('noneNote')}</p>
-        {!view && entry?.offline && <p className="mt-1.5 text-xs text-muted-foreground">{t('offlineNote')}</p>}
+        <p className="mt-3 max-w-[26rem] text-xs text-pretty text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : entry?.paused ? t('pausedNote') : !views.length && t('noneNote')}</p>
+        {!view && entry?.offline && <p className="mt-1.5 max-w-[26rem] text-xs text-pretty text-muted-foreground">{t('offlineNote')}</p>}
       </div>
       <Machine key={chosen} app={chosen} className={`absolute drop-shadow-[0_26px_30px_#000a] motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:zoom-in-95 ${
         !entry ? 'right-24 size-56 opacity-60' : isWide(chosen) ? 'right-8 bottom-[14%] w-[45%]' : 'right-14 bottom-0 h-[min(27rem,94%)] max-[900px]:right-4'}`} />

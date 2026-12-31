@@ -46,7 +46,7 @@ export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; ap
         <Button variant="default" disabled={!tool.connected || starting} onClick={() => opener.open(tool.app)}>{t(starting ? 'opening' : 'open')}</Button>
       </div>
     </header>
-    <UpdatePart app={tool.app} version={tool.version} page={entry?.page ?? ''} note={t('noUpdates')} {...x} />
+    <UpdatePart app={tool.app} version={tool.version} page={entry?.page ?? ''} note={t(entry?.paused ? 'pausedNote' : 'noUpdates')} {...x} />
     {entry?.offline && <Section title={t('offlineDownload')} note={t('offlineFor', { version: tool.version })}>
       <div><Button onClick={() => ask(host.page(pageOf(entry.offline!, locale)))}>{t('openDownloads')}<ArrowUpRight className="size-3.5" aria-hidden /></Button></div>
     </Section>}

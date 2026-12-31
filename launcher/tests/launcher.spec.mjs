@@ -38,6 +38,7 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   await expect(button('网盘离线包')).toHaveCount(2);
   for (const name of ['Shot Rail', 'The Silent Cartographer']) await expect(row(name)).toContainText('监修中');
   await expect(run.page.getByText('监修中')).toHaveCount(2);
+  await expect(row('Shot Rail')).toContainText('暂不提供下载');
   await button('设置').click();
   await expect(run.page.getByText('不会自动更新')).toBeVisible();
   await button('前往官网').click();
@@ -341,6 +342,10 @@ for (const theme of ['dark', 'slassgear']) test(`search with the keyboard alone:
   await keyboard.press('Control+k');
   await keyboard.type('网盘');
   await expect(options).toHaveText([/^Rift Frame 网盘离线包/, /^Tape Deck 网盘离线包/]);
+  await keyboard.press('Control+a');
+  await keyboard.type('离线包'); // What shows the word comes before the pages that only know of it.
+  await expect(options.first()).toHaveText(/^Rift Frame 网盘离线包/);
+  await expect(options.filter({ hasText: '管理 Rift Frame' })).toHaveCount(1);
   await keyboard.type(' sg-03');
   await keyboard.press('Enter');
   expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#ace-offline-win');
@@ -366,7 +371,7 @@ test('the hangar without tools, with the arrow keys, and what was opened last', 
   await button('网盘离线包', stage('Rift Frame')).click();
   expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#h3-offline-win');
   await tile('The Silent Cartographer').click();
-  await expect(stage('The Silent Cartographer')).toContainText('监修中');
+  await expect(stage('The Silent Cartographer')).toContainText('暂时不提供下载');
   await expect(button('网盘离线包')).toHaveCount(0);
   await run.shot('hangar-paused');
   it.addTool('rift-frame', both);
@@ -554,7 +559,8 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
       await tab(zh ? '工具' : 'Tools').click();
       await button(zh ? '管理' : 'Manage', await shown('The Silent Cartographer')).click();
       await expect(region(zh ? '体检' : 'Check-up')).toBeVisible();
-      await expect(run.page.getByRole('main').getByText(zh ? '监修中' : 'Under review')).toBeVisible();
+      await expect(run.page.getByRole('main').getByText(zh ? '监修中' : 'Under review', { exact: true })).toBeVisible();
+      await expect(run.page.getByRole('main').getByText(zh ? '暂时不提供下载' : 'no downloads for now')).toBeVisible();
       await expect(button(zh ? '打开下载页' : 'Open the download page')).toHaveCount(0);
       await picture('tool');
       await tab(zh ? '共用内容' : 'Shared content').click();

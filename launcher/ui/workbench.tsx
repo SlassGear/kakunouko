@@ -1,6 +1,6 @@
 // The light and the dark look: a side bar, and the page as a panel next to it.
 import type { ReactNode } from 'react';
-import { ArrowUpRight, Download, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings2, Settings as Gear } from 'lucide-react';
+import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings2, Settings as Gear } from 'lucide-react';
 import type { Usage } from '@slassgear/libkakunouko-react';
 import emblem from '../branding/emblem.svg';
 import { isWide, scene } from './art';
@@ -67,7 +67,7 @@ function Row({ view, opener, onManage, t, locale }: Shared & { view: View; opene
     <Logo app={tool.app} size={38} />
     <div className="min-w-0 flex-1">
       <p className="flex items-baseline gap-2"><span className="truncate font-medium" title={nameOf(tool.app)}>{nameOf(tool.app)}</span><Code app={tool.app} /></p>
-      <p className="truncate text-xs text-muted-foreground">{[roleOf(tool.app, locale), t('version', { version: tool.version })].filter(Boolean).join(' · ')}</p>
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entryOf(tool.app)?.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{[roleOf(tool.app, locale), t('version', { version: tool.version })].filter(Boolean).join(' · ')}</span></p>
     </div>
     <Status view={view} t={t} className="w-44 shrink-0 max-[900px]:w-36" />
     <Button variant="ghost" data-manage={tool.app} onClick={onManage}><Settings2 aria-hidden />{t('details')}</Button>
@@ -81,12 +81,12 @@ function CatalogCard({ entry, locale, t }: Shared & { entry: Entry }) {
     <Logo app={entry.app} size={36} />
     <div className="min-w-0 flex-1">
       <p className="flex items-baseline gap-2"><span className="truncate font-medium" title={nameOf(entry.app)}>{nameOf(entry.app)}</span><Code app={entry.app} /></p>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entry.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{roleOf(entry.app, locale)} · {t(entry.kind)}</span></p>
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entry.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{entry.paused ? t('pausedShort') : `${roleOf(entry.app, locale)} · ${t(entry.kind)}`}</span></p>
     </div>
     {entry.open ? <Button onClick={() => go(entry.open!)}>{t('openWeb')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
       : <Button variant="ghost" onClick={() => go(entry.page)}>{t('site')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>}
     {entry.offline && <div className="flex basis-full items-center gap-3 border-t border-border pt-2.5">
-      <Button onClick={() => go(entry.offline!)}><Download className="size-3.5" aria-hidden />{t('offline')}</Button>
+      <Button onClick={() => go(entry.offline!)}>{t('offline')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
       <span className="min-w-0 text-xs text-muted-foreground">{t('offlineShort')}</span>
     </div>}
   </li>;
