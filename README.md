@@ -153,7 +153,7 @@ npm ci && npm run kit && npm run build
 npm start
 ```
 
-发布：改 `launcher/package.json` 的版本和 `launcher/RELEASE.md`，合并后推送 `launcher-v<版本>` 标签。测试通过后安装包作为预发布上传，kit 的版本仍是 Latest。官网更新下载页时会一并生成更新记录，之后用户才会收到更新；部署后运行 `Live updates` 工作流，用真实安装包验证。
+发布：改 `launcher/package.json` 的版本和 `launcher/RELEASE.md`，合并后推送 `launcher-v<版本>` 标签。测试通过后安装包作为预发布上传，kit 的版本仍是 Latest。官网更新下载页时会一并生成更新记录，之后用户才会收到更新；部署后运行 `Live updates` 工作流，用真实安装包验证（从 `tests/real-update.mjs` 的 `PREVIOUS`，即上一个正式发布的版本更新过来）。
 
 ## 许可
 
