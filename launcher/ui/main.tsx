@@ -69,7 +69,7 @@ function App({ start }: { start: Info }) {
   const main = useRef<HTMLElement>(null), was = useRef(hangar);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [page, managed]);
   // The buttons of the other layout are gone, and the focus with them.
-  useEffect(() => { if (was.current !== hangar && document.activeElement === document.body) focusQuietly(document.querySelector('nav [aria-current]')); was.current = hangar; }, [hangar]);
+  useEffect(() => { if (was.current !== hangar && document.activeElement === document.body) focusQuietly(document.querySelector('aside [aria-current]')); was.current = hangar; }, [hangar]);
   // The button that led to a tool's page is gone there, and so is the one that led back.
   const last = useRef<string | null>(null);
   useEffect(() => {
