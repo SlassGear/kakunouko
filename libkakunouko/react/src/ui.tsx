@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
 import { bytes, duration, explain, type Translator } from './text';
 import type { Locale, Problem, Progress } from './types';
 
@@ -13,8 +13,19 @@ export function Button({ kind = 'plain', className = '', ...props }: ComponentPr
   return <button type="button" {...props} className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg border px-2.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 ${look[kind]} ${className}`} />;
 }
 
-/** A row of the page: what it is about on the left, the controls on the right. */
-export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+/** `columns`: what a part is about on the left, its controls on the right. `cards`: the title above a card. */
+export type Layout = 'columns' | 'cards';
+export const LayoutContext = createContext<Layout>('columns');
+
+/** One part of the page. With `rows`, a card divides its children. */
+export function Section({ title, note, rows, children }: { title: string; note?: ReactNode; rows?: boolean; children: ReactNode }) {
+  if (useContext(LayoutContext) === 'cards') {
+    return <section aria-label={title} className="pb-7 last:pb-0">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {note && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{note}</p>}
+      <div className={`mt-2.5 rounded-xl border border-border bg-card px-4 text-sm ${rows ? 'divide-y divide-border *:py-3.5' : 'space-y-4 py-4'}`}>{children}</div>
+    </section>;
+  }
   return <section aria-label={title} className="grid gap-x-8 gap-y-3 border-t border-border py-6 first:border-t-0 first:pt-0 md:grid-cols-[11rem_minmax(0,1fr)]">
     <div>
       <h2 className="text-sm font-medium">{title}</h2>

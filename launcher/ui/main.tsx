@@ -1,55 +1,41 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Settings as Gear } from 'lucide-react';
-import { EnvironmentPage, UpdateNotice } from '@slassgear/libkakunouko-react';
-import emblem from '../branding/emblem.svg';
+import { ArrowLeft } from 'lucide-react';
+import { EnvironmentPage, UpdateNotice, type Problem } from '@slassgear/libkakunouko-react';
+import { Button } from './components/button';
+import { focusQuietly, TooltipProvider } from './components/tooltip';
+import { Backdrop, HangarHome, Rail } from './hangar';
 import { ask, entries, host, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
 import { nameOf } from './names';
-import { Button } from './parts';
+import { Hangar, Trouble } from './parts';
+import { SearchDialog } from './search';
+import { SettingsDialog } from './settings';
+import { useOpener, useUsage, useViews } from './state';
+import { latestOf } from './status';
 import { isActive, TaskList, TaskStrip } from './tasks';
-import { translator, type T } from './text';
-import { ToolPage, ToolsPage, UpdatePart } from './tools';
+import { translator } from './text';
+import { ToolPage } from './tools';
+import { UsageSummary } from './usage';
+import { Sidebar, Workbench } from './workbench';
 import './styles.css';
 
-type Page = 'tools' | 'shared' | 'tasks';
+export type Page = 'tools' | 'shared' | 'tasks';
 
-function useDark() {
+/** The window's own colours follow the main process, also when the system changes. */
+function useLook(hangar: boolean) {
   useEffect(() => {
     const query = matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => document.documentElement.classList.toggle('dark', query.matches);
+    const apply = () => {
+      document.documentElement.classList.toggle('dark', hangar || query.matches);
+      document.documentElement.classList.toggle('slassgear', hangar);
+    };
     apply();
     query.addEventListener('change', apply);
     return () => query.removeEventListener('change', apply);
-  }, []);
+  }, [hangar]);
 }
 
-function Select<V extends string>({ label, value, options, onChange }: { label: string; value: V; options: [V, string][]; onChange(value: V): void }) {
-  return <label className="flex items-center justify-between gap-4 text-sm">{label}
-    <select value={value} onChange={event => onChange(event.target.value as V)}
-      className="h-8 min-w-40 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50">
-      {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
-    </select>
-  </label>;
-}
-
-function SettingsDialog({ info, t, onChange, onClose }: { info: Info; t: T; onChange(change: Partial<Settings>): void; onClose(): void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-label={t('settings')} onClose={onClose} onClick={event => { if (event.target === ref.current) ref.current.close(); }}
-    className="m-auto max-h-[85vh] w-[min(34rem,calc(100vw-3rem))] overflow-auto rounded-lg border border-border bg-background p-0 text-foreground">
-    <div className="p-6">
-      <div className="mb-5 flex items-center justify-between"><h1 className="font-medium">{t('settings')}</h1>
-        <Button kind="quiet" onClick={() => ref.current?.close()}>{t('close')}</Button></div>
-      <div className="space-y-4 pb-6">
-        <Select label={t('theme')} value={info.settings.theme} onChange={theme => onChange({ theme })}
-          options={[['system', t('theme.system')], ['light', t('theme.light')], ['dark', t('theme.dark')]]} />
-        <Select label={t('language')} value={info.locale} onChange={locale => onChange({ locale })} options={[['zh-CN', '简体中文'], ['en', 'English']]} />
-      </div>
-      <UpdatePart app={info.own} version={info.version} page="" note={t('noOwnUpdates')} locale={info.locale} t={t} />
-      <p className="border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">{t('aboutNote')}</p>
-    </div>
-  </dialog>;
-}
+const none: Tool[] = [];
 
 function App({ start }: { start: Info }) {
   const [info, setInfo] = useState(start);
@@ -57,10 +43,11 @@ function App({ start }: { start: Info }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [page, setPage] = useState<Page>('tools');
   const [managed, setManaged] = useState<string | null>(null);
-  const [settings, setSettings] = useState(false);
-  const { locale } = info;
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'settings' | 'search' | null>(null);
+  const { locale } = info, hangar = info.settings.theme === 'slassgear';
   const t = useMemo(() => translator(locale), [locale]);
-  useDark();
+  useLook(hangar);
   useEffect(() => { document.documentElement.lang = locale; document.title = t('name'); }, [locale, t]);
   useEffect(() => {
     const read = () => { ask(host.tools()).then(setTools, () => {}); };
@@ -69,44 +56,77 @@ function App({ start }: { start: Info }) {
     const stops = [host.onTools(read), host.onTasks(setTasks)];
     return () => stops.forEach(stop => stop());
   }, []);
-  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      setDialog(open => (open === 'settings' ? open : open === 'search' ? null : 'search'));
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+  const [unsaved, setUnsaved] = useState<Problem | null>(null);
+  const main = useRef<HTMLElement>(null), was = useRef(hangar);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [page, managed]);
+  // The buttons of the other layout are gone, and the focus with them.
+  useEffect(() => { if (was.current !== hangar && document.activeElement === document.body) focusQuietly(document.querySelector('aside [aria-current]')); was.current = hangar; }, [hangar]);
+  // The button that led to a tool's page is gone there, and so is the one that led back.
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(managed ? '[data-back]' : `[data-manage="${CSS.escape(last.current ?? '')}"]`)?.focus();
+    last.current = managed;
+  }, [managed]);
 
-  const apps = Object.fromEntries([...entries.map(e => e.app), ...(tools ?? []).map(tool => tool.app)].map(app => [app, nameOf(app)]));
   const tool = managed ? tools?.find(row => row.app === managed) : undefined;
-  const active = tasks.filter(isActive).length;
+  const home = page === 'tools' && !tool;
+  const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;
+  const views = useViews(tools ?? none, `${home} ${over}`);
+  const usage = useUsage(info.own, over);
+  const opener = useOpener(), trouble = opener.problem ?? (dialog === 'settings' ? null : unsaved);
+  const apps = Object.fromEntries([...entries.map(e => e.app), ...(tools ?? []).map(row => row.app)].map(app => [app, nameOf(app)]));
+
   const x = { locale, t };
   const go = (next: Page) => { setManaged(null); setPage(next); };
-  const tab = (id: Page, label: string, extra?: ReactNode) => <button type="button" onClick={() => go(id)} aria-current={page === id ? 'page' : undefined}
-    className="relative flex h-14 cursor-pointer items-center gap-1.5 px-3 text-sm text-muted-foreground outline-none after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 hover:text-foreground focus-visible:text-foreground focus-visible:after:bg-ring aria-[current]:font-medium aria-[current]:text-foreground aria-[current]:after:bg-primary">
-    {label}{extra}</button>;
+  const manage = (app: string) => { setPage('tools'); setManaged(app); setChosen(app); };
+  const change = (part: Partial<Settings>) => { setUnsaved(null); ask(host.settings(part)).then(saved => setInfo(now => ({ ...now, ...saved })), setUnsaved); };
+  const shown = chosen && (entries.some(e => e.app === chosen) || views.some(v => v.tool.app === chosen)) ? chosen : latestOf(views)?.tool.app ?? entries[0]!.app;
+  const navigation = { page, managed: tool ? managed : null, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
+  const stage = hangar && home; // Fills the window instead of scrolling.
 
-  return <div className="flex h-full flex-col">
-    <header className="flex h-14 shrink-0 items-center gap-6 border-b border-border bg-card px-6">
-      <div className="flex items-center gap-2.5"><img src={emblem} width={28} height={28} alt="" /><span className="font-medium">{t('name')}</span></div>
-      <nav className="flex">
-        {tab('tools', t('tools'))}
-        {tab('shared', t('shared'))}
-        {tab('tasks', t('tasks'), active > 0 && <span className="rounded-full bg-primary px-1.5 text-xs leading-5 text-primary-foreground tabular-nums">{active}</span>)}
-      </nav>
-      <Button kind="quiet" className="ml-auto" onClick={() => setSettings(true)}><Gear className="size-4" aria-hidden />{t('settings')}</Button>
-    </header>
-    <main ref={main} className="min-h-0 flex-1 overflow-auto">
-      <div className="mx-auto max-w-4xl px-6 py-6">
-        <div className="mb-6 empty:hidden"><UpdateNotice updates={updatesOf(info.own, '')} locale={locale} /></div>
-        {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} onBack={() => setManaged(null)} {...x} />
-          : <ToolsPage tools={tools} onManage={setManaged} {...x} />)}
-        {page === 'shared' && <>
-          <p className="mb-6 text-sm text-muted-foreground">{t('sharedNote')}</p>
-          <EnvironmentPage env={sharedEnvironment(info.own)} locale={locale} apps={apps} sections={['locations', 'usage', 'sources']} />
-        </>}
-        {page === 'tasks' && <div className="space-y-4"><TaskList tasks={tasks} own={info.own} {...x} /></div>}
+  return <Hangar value={hangar}><TooltipProvider delayDuration={300}>
+    <div className="relative flex h-full overflow-hidden">
+      {hangar && <Backdrop app={stage ? shown : null} />}
+      {hangar ? <Rail {...navigation} /> : <Sidebar {...navigation} />}
+      <div key="page" className={`relative z-10 flex min-w-0 flex-1 flex-col ${hangar ? '' : 'mt-2 overflow-hidden rounded-tl-xl border-t border-l border-border bg-card'}`}>
+        <header className={`drag bar flex shrink-0 items-center gap-1.5 px-6 text-sm font-medium ${hangar ? 'h-12' : 'h-11.5 border-b border-border'}`}>
+          {tool && <Button variant="ghost" size="icon" className="-ml-2" data-back onClick={() => setManaged(null)} aria-label={t('back')} title={t('back')}><ArrowLeft aria-hidden /></Button>}
+          {!stage && <span className="truncate">{tool ? nameOf(tool.app) : t(page)}</span>}
+        </header>
+        {trouble && <div className={`w-full shrink-0 ${stage ? 'absolute top-12 z-20 px-10 max-[900px]:px-6' : 'mx-auto max-w-4xl px-7 pt-4 max-[900px]:px-5'}`}>
+          <div className={`max-h-60 overflow-auto rounded-lg ${stage ? 'border border-border bg-popover shadow-2xl' : 'bg-card'}`}><Trouble problem={trouble} locale={locale}><Button onClick={() => { opener.dismiss(); setUnsaved(null); }}>{t('dismiss')}</Button></Trouble></div>
+        </div>}
+        <main ref={main} className="min-h-0 flex-1 overflow-auto">
+          <div className={stage ? 'flex h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
+            <div className={`space-y-3 empty:hidden ${stage ? 'px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
+              <UpdateNotice updates={updatesOf(info.own, '')} locale={locale} />
+            </div>
+            {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} {...x} />
+              : hangar ? <div className="min-h-0 flex-1"><HangarHome views={views} chosen={shown} onChoose={setChosen} opener={opener} manage={manage} {...x} /></div>
+                : <Workbench views={views} opener={opener} manage={manage} {...x} />)}
+            {page === 'shared' && <>
+              <p className="mb-5 text-sm text-muted-foreground">{t('sharedNote')}</p>
+              <UsageSummary usage={usage} t={t} />
+              <EnvironmentPage env={sharedEnvironment(info.own)} locale={locale} apps={apps} sections={['locations', 'usage', 'sources']} layout="cards" />
+            </>}
+            {page === 'tasks' && <div className="space-y-4"><TaskList tasks={tasks} own={info.own} {...x} /></div>}
+          </div>
+        </main>
+        {page !== 'tasks' && <TaskStrip tasks={tasks} own={info.own} onOpen={() => go('tasks')} {...x} />}
       </div>
-    </main>
-    {page !== 'tasks' && <TaskStrip tasks={tasks} own={info.own} onOpen={() => go('tasks')} {...x} />}
-    {settings && <SettingsDialog info={info} t={t} onClose={() => setSettings(false)}
-      onChange={change => { ask(host.settings(change)).then(saved => setInfo({ ...info, ...saved })); }} />}
-  </div>;
+    </div>
+    {dialog === 'settings' && <SettingsDialog info={info} problem={unsaved} t={t} onChange={change} onClose={() => setDialog(null)} />}
+    {dialog === 'search' && <SearchDialog views={views} opener={opener} go={go} manage={manage} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
+  </TooltipProvider></Hangar>;
 }
 
 ask(host.info()).then(info => createRoot(document.getElementById('root')!).render(<App start={info} />));

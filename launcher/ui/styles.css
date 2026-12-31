@@ -1,66 +1,125 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 @source '../../libkakunouko/react/src';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Latin letters and digits. Chinese comes from the system. */
+@font-face { font-family: Geist; src: url('./fonts/geist-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+@font-face { font-family: 'Geist Mono'; src: url('./fonts/geist-mono-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+
+/* The names are those of shadcn/ui. */
 @theme inline {
+  --color-ground: var(--ground);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
-  --color-muted: var(--muted);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-muted: var(--secondary);
   --color-muted-foreground: var(--muted-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-good: var(--good);
   --color-signal: var(--signal);
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --color-signal-foreground: var(--signal-foreground);
+  --color-news: var(--news);
+  --radius-sm: 5px;
+  --radius-md: 7px;
   --radius-lg: 8px;
-  --font-sans: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'Noto Sans CJK SC', system-ui, sans-serif;
-  --font-mono: 'Cascadia Mono', 'DejaVu Sans Mono', ui-monospace, monospace;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --font-sans: Geist, 'Segoe UI Variable', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', 'Cascadia Mono', 'Noto Sans Mono CJK SC', ui-monospace, monospace;
 }
 
+/* `ground` lies below the panel, `card` is the panel, `background` is that of buttons and fields. */
 :root {
   color-scheme: light;
-  --background: #fafafa;
-  --foreground: #09090b;
+  --ground: #f4f4f5;
+  --background: #ffffff;
+  --foreground: #18181b;
   --card: #ffffff;
+  --popover: #ffffff;
   --primary: #18181b;
   --primary-foreground: #fafafa;
-  --muted: #f0f0f2;
-  --muted-foreground: #63636b;
-  --destructive: #c81e1e;
+  --secondary: #f1f1f3;
+  --accent: #e9e9ec;
+  --muted-foreground: #5f5f68;
+  --destructive: #b01212;
   --border: #e4e4e7;
-  --input: #d4d4d8;
-  --ring: #a1a1aa;
+  --input: #cfcfd5;
+  --ring: #71717a;
+  --good: #15803d;
   --signal: #b45309;
+  --signal-foreground: #ffffff;
+  --news: #1d64d8;
 }
 
-/* The charcoal and gunmetal of the SlassGear units; amber is the colour of the emblem. */
 :root.dark {
   color-scheme: dark;
-  --background: #14171d;
-  --foreground: #eef2f7;
-  --card: #1b1f27;
-  --primary: #f59e0b;
-  --primary-foreground: #14171d;
-  --muted: #252a34;
-  --muted-foreground: #9aa4b5;
+  --ground: #0c0c0e;
+  --background: #17171b;
+  --foreground: #ededf0;
+  --card: #141417;
+  --popover: #1b1b1f;
+  --primary: #f4f4f5;
+  --primary-foreground: #141417;
+  --secondary: #222227;
+  --accent: #2a2a30;
+  --muted-foreground: #a0a0aa;
   --destructive: #f87171;
-  --border: #323946;
-  --input: #434c5e;
-  --ring: #6b7a91;
+  --border: #29292f;
+  --input: #45454e;
+  --ring: #8b8b96;
+  --good: #4ade80;
   --signal: #fbbf24;
+  --signal-foreground: #1a1205;
+  --news: #6ea8fe;
+}
+
+/* The hangar: the scene behind, panels of dark glass in front. */
+:root.slassgear {
+  --ground: #0b0a10;
+  --background: #ffffff14;
+  --foreground: #f5f4f8;
+  --card: #17151ed9;
+  --popover: #1d1a26;
+  --primary: #ffffff;
+  --destructive: #ff9c9c;
+  --primary-foreground: #121017;
+  --secondary: #ffffff1a;
+  --accent: #ffffff29;
+  --muted-foreground: #bab6c7;
+  --border: #ffffff1f;
+  --input: #ffffff45;
+  --ring: #ffffffb0;
 }
 
 html, body, #root { height: 100%; }
+* { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
 body {
-  background: var(--background);
+  background: var(--ground);
   color: var(--foreground);
   font: 14px/1.5 var(--font-sans);
   user-select: none;
+  overflow: hidden;
 }
-dialog::backdrop { background: #09090b80; }
+
+/* Our own bar on top: it moves the window, what is on it does not. */
+.drag { -webkit-app-region: drag; }
+.no-drag, .drag :is(button, a, input) { -webkit-app-region: no-drag; }
+/* Leaves room for the buttons of the system. */
+.bar { padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.75rem); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

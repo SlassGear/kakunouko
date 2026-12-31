@@ -5,10 +5,38 @@
       "app": "rift-frame",
       "kind": "desktop",
       "page": "tools/h3-character-studio/",
+      "about": {
+        "zh-CN": "在无限画布上设计角色，生成八向行走、待机和短舞蹈，导出透明序列帧和图集。",
+        "en": "Design characters on an infinite canvas, generate 8-direction walks, idles and short dances, and export transparent sprites and atlases."
+      },
       "features": {
         "h3-comfyui": {
           "zh-CN": "动作生成（MiniMax H3）",
           "en": "Motion generation (MiniMax H3)"
+        },
+        "h3": {
+          "zh-CN": "动作生成 · MiniMax H3",
+          "en": "Motion · MiniMax H3"
+        },
+        "tela": {
+          "zh-CN": "低显存引擎 tela",
+          "en": "Low-VRAM engine tela"
+        },
+        "tela-rtx20": {
+          "zh-CN": "低显存引擎 tela（RTX 20 系列）",
+          "en": "Low-VRAM engine tela (RTX 20 series)"
+        },
+        "video-tools": {
+          "zh-CN": "视频工具",
+          "en": "Video tools"
+        },
+        "reference-motion": {
+          "zh-CN": "参考动作 · 骨骼识别",
+          "en": "Reference motion · pose detection"
+        },
+        "reference-video": {
+          "zh-CN": "参考视频",
+          "en": "Reference video"
         }
       }
     },
@@ -16,39 +44,137 @@
       "unit": "03",
       "app": "tape-deck",
       "kind": "desktop",
-      "page": "tools/ace-music-studio/"
+      "page": "tools/ace-music-studio/",
+      "about": {
+        "zh-CN": "在本机生成 48 kHz 立体声的游戏配乐、人声歌曲和音效。",
+        "en": "Compose 48 kHz stereo game music, vocal tracks and sound effects on your own computer."
+      },
+      "features": {
+        "engine": {
+          "zh-CN": "作曲引擎",
+          "en": "Music engine"
+        },
+        "music-model": {
+          "zh-CN": "作曲模型 · ACE Music",
+          "en": "Music model · ACE Music"
+        },
+        "htdemucs": {
+          "zh-CN": "分轨分离 · 四轨",
+          "en": "Stem separation · 4 stems"
+        },
+        "htdemucs-6s": {
+          "zh-CN": "分轨分离 · 六轨",
+          "en": "Stem separation · 6 stems"
+        },
+        "tagger": {
+          "zh-CN": "乐器与风格识别",
+          "en": "Instrument and style tagging"
+        }
+      }
     },
     {
       "unit": "04",
       "app": "shot-rail",
       "kind": "desktop",
-      "page": "tools/shot-rail/"
+      "page": "tools/shot-rail/",
+      "about": {
+        "zh-CN": "在一条时间轴上重生成视频、控制骨骼、去水印和超分。",
+        "en": "Regenerate video, control poses, remove watermarks and upscale, all on one timeline."
+      },
+      "features": {
+        "ref-video": {
+          "zh-CN": "参考视频重生成 · MiniMax H3",
+          "en": "Reference video · MiniMax H3"
+        },
+        "pose-control": {
+          "zh-CN": "骨骼控制",
+          "en": "Pose control"
+        },
+        "watermark-lama": {
+          "zh-CN": "去水印 · LaMa",
+          "en": "Watermark removal · LaMa"
+        },
+        "watermark-propainter": {
+          "zh-CN": "去水印 · ProPainter",
+          "en": "Watermark removal · ProPainter"
+        },
+        "upscale": {
+          "zh-CN": "视频超分",
+          "en": "Upscaling"
+        }
+      }
     },
     {
       "unit": "05",
       "app": "silent-cartographer",
       "kind": "desktop",
-      "page": "tools/silent-cartographer/"
+      "page": "tools/silent-cartographer/",
+      "about": {
+        "zh-CN": "用本地图像模型出概念图、角色四视图、局部重绘、像素精灵和 4K 超分。",
+        "en": "Concept art, 4-view sheets, inpainting, pixel sprites and 4K upscaling with local image models."
+      },
+      "features": {
+        "core-krea2": {
+          "zh-CN": "出图 · Krea 2",
+          "en": "Images · Krea 2"
+        },
+        "core-moss": {
+          "zh-CN": "出图与编辑 · MOSS-Image",
+          "en": "Images and editing · MOSS-Image"
+        },
+        "core-zimage": {
+          "zh-CN": "出图 · Z-Image",
+          "en": "Images · Z-Image"
+        },
+        "pack-pixel-art": {
+          "zh-CN": "像素画风",
+          "en": "Pixel art styles"
+        },
+        "pack-krea2-edit": {
+          "zh-CN": "局部重绘与编辑 · Krea 2",
+          "en": "Inpainting and editing · Krea 2"
+        },
+        "pack-nsfw-uncensored": {
+          "zh-CN": "未审查扩展",
+          "en": "Uncensored extension"
+        },
+        "pack-sr-upscalers": {
+          "zh-CN": "4K 超分与抠图",
+          "en": "4K upscaling and matting"
+        }
+      }
     },
     {
       "unit": "00",
       "app": "magi-dock",
       "kind": "local",
-      "page": "tools/magi-dock/"
+      "page": "tools/magi-dock/",
+      "about": {
+        "zh-CN": "在浏览器里统一管理本机的 AI 编程代理会话，审批和提问集中处理。",
+        "en": "Manage the AI coding agents on your computer from one browser page, approvals included."
+      }
     },
     {
       "unit": "02",
       "app": "null-matte",
       "kind": "web",
       "page": "tools/matting/",
-      "open": "apps/matting/"
+      "open": "apps/matting/",
+      "about": {
+        "zh-CN": "在浏览器里给绿幕、洋红幕逐帧抠图，素材不上传。",
+        "en": "Key out green or magenta screens frame by frame in your browser. Nothing is uploaded."
+      }
     },
     {
       "unit": "06",
       "app": "beat-cel",
       "kind": "web",
       "page": "tools/beat-cel/",
-      "open": "apps/cadence/"
+      "open": "apps/cadence/",
+      "about": {
+        "zh-CN": "给像素动画抽帧、停帧、修像素，调出传统动画的停顿感。",
+        "en": "Drop frames, hold poses and touch up pixels to give smooth clips the weight of classic animation."
+      }
     }
   ],
   "features": {

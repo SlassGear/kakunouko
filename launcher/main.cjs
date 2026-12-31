@@ -5,6 +5,7 @@ const path = require('node:path');
 const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
+const { Settings, sourceOf } = require('./lib/settings.cjs');
 const { Updates } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -74,17 +75,27 @@ const updates = new Updates({
   own: { app: OWN, shutdown: async () => { quitting = true; await sessions.closeAll(); } },
 });
 
-function open(name) {
+async function open(name) {
   const tool = find(name);
   if (!tool.connected) throw problem('tool.offline', `${tool.path} is not connected`, { folder: path.dirname(tool.path) });
   if (tasks.active(name).some(t => t.name === 'install-update' && t.progress === null)) throw problem('tool.updating', `${name} is being updated`);
-  return start(tool);
+  await start(tool);
+  try {
+    settings.opened(name);
+    send('tools');
+  } catch { /* It is open; only the time is not kept. */ }
 }
 
 function start(tool) {
   return new Promise((resolve, reject) => {
-    const child = spawn(tool.path, [], { cwd: path.dirname(tool.path), detached: true, stdio: 'ignore', env: cleanEnvironment() });
-    child.once('error', error => reject(problem('tool.startFailed', String(error), { path: tool.path })));
+    const failed = error => reject(problem('tool.startFailed', String(error), { path: tool.path }));
+    let child;
+    try {
+      child = spawn(tool.path, [], { cwd: path.dirname(tool.path), detached: true, stdio: 'ignore', env: cleanEnvironment() });
+    } catch (error) {
+      return failed(error); // Some errors, as that of a broken file on Windows, do not come as an event.
+    }
+    child.once('error', failed);
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
@@ -100,32 +111,39 @@ function watchTools() {
   readTools();
 }
 
-const settingsFile = () => path.join(app.getPath('userData'), 'launcher.json');
-const DEFAULTS = { theme: 'system', locale: '' };
-function readSettings() {
-  try {
-    const { theme, locale } = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    return { theme: ['light', 'dark'].includes(theme) ? theme : 'system', locale: ['zh-CN', 'en'].includes(locale) ? locale : '' };
-  } catch {
-    return DEFAULTS;
-  }
+const settings = new Settings(path.join(app.getPath('userData'), 'launcher.json'));
+const language = ({ locale }) => locale || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en');
+
+/** The window before its page is drawn, and the system's buttons on top of it. */
+const BAR = 48;
+const ground = () => (settings.read().theme === 'slassgear' ? '#0b0a10' : nativeTheme.shouldUseDarkColors ? '#141417' : '#ffffff');
+const buttons = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#ededf0' : '#18181b', height: BAR });
+let worn = '';
+/** The system tells of its colours more often than they change. */
+function dress() {
+  const now = JSON.stringify([ground(), buttons()]);
+  if (!win || win.isDestroyed() || now === worn) return;
+  worn = now;
+  win.setBackgroundColor(ground());
+  if (process.platform !== 'darwin') win.setTitleBarOverlay(buttons());
 }
-const language = settings => settings.locale || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en');
 
 function serve() {
   const calls = new Map();
   handle('info', () => {
-    const settings = readSettings();
-    return { version: app.getVersion(), own: OWN, settings, locale: language(settings), platform: process.platform };
+    const { theme, locale } = settings.read();
+    return { version: app.getVersion(), own: OWN, settings: { theme, locale }, locale: language({ locale }), platform: process.platform };
   });
   handle('settings', change => {
-    const settings = { ...readSettings(), ...change };
-    fs.writeFileSync(settingsFile(), JSON.stringify(settings));
-    const saved = readSettings();
-    nativeTheme.themeSource = saved.theme;
-    return { settings: saved, locale: language(saved) };
+    const { theme, locale } = settings.change(change);
+    nativeTheme.themeSource = sourceOf(theme);
+    dress();
+    return { settings: { theme, locale }, locale: language({ locale }) };
   });
-  handle('tools', () => tools.map(tool => ({ ...tool, version: updates.version(tool.app), updates: updates.active(tool.app) })));
+  handle('tools', () => {
+    const { opened } = settings.read();
+    return tools.map(tool => ({ ...tool, version: updates.version(tool.app), updates: updates.active(tool.app), opened: opened[tool.app] ?? null }));
+  });
   handle('features', async (name, extract) => featuresOf(await lockFile(name, { extract: extract === true })));
   handle('open', open);
   handle('reveal', name => shell.showItemInFolder(find(name).path));
@@ -185,9 +203,10 @@ function serve() {
 }
 
 function createWindow() {
+  worn = JSON.stringify([ground(), buttons()]);
   win = new BrowserWindow({
     width: 1120, height: 760, minWidth: 760, minHeight: 540, show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171d' : '#fafafa',
+    backgroundColor: ground(), titleBarStyle: 'hidden', ...(process.platform !== 'darwin' && { titleBarOverlay: buttons() }),
     title: 'Kakunouko', icon: path.join(__dirname, 'branding', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
@@ -197,7 +216,7 @@ function createWindow() {
   win.on('close', event => {
     if (quitting || !tasks.active().length) return;
     event.preventDefault();
-    const zh = language(readSettings()) === 'zh-CN';
+    const zh = language(settings.read()) === 'zh-CN';
     dialog.showMessageBox(win, {
       type: 'question', cancelId: 1, defaultId: 1,
       buttons: zh ? ['退出', '继续任务'] : ['Quit', 'Keep going'],
@@ -220,7 +239,8 @@ else {
     win.focus();
   });
   app.whenReady().then(() => {
-    nativeTheme.themeSource = readSettings().theme;
+    nativeTheme.themeSource = sourceOf(settings.read().theme);
+    nativeTheme.on('updated', dress);
     watchTools();
     tidy(tools, locks());
     serve();

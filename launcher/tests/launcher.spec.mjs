@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { bin, world } from './world.mjs';
@@ -16,6 +16,14 @@ const region = name => run.page.getByRole('region', { name });
 const button = (name, inside = run.page) => inside.getByRole('button', { name, exact: true });
 const tab = name => run.page.getByRole('navigation').getByRole('button', { name });
 const row = name => run.page.getByRole('listitem', { name });
+const look = name => run.page.getByRole('radio', { name });
+/** Where the first page shows a tool: its row, or in the hangar the stage after a click on its tile. */
+async function shown(name) {
+  const tile = run.page.getByRole('tab', { name });
+  if (await run.page.getByRole('tablist').count() === 0) return row(name);
+  await tile.click();
+  return run.page.getByRole('tabpanel', { name });
+}
 
 test('a computer without tools shows the catalogue; look and language stay', async () => {
   run = await it.start();
@@ -27,7 +35,8 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   await button('设置').click();
   await expect(run.page.getByText('暂不提供更新')).toBeVisible();
   await expect(button('检查更新')).toHaveCount(0);
-  await run.page.getByLabel('外观').selectOption('dark');
+  await expect(look('浅色')).toBeChecked();
+  await look('深色').click();
   await expect(run.page.locator('html')).toHaveClass('dark');
   await run.page.getByLabel('语言').selectOption('en');
   await expect(run.page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
@@ -40,27 +49,28 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   expect(await run.asked()).toEqual(['https://slassgear.com/en/tools/shot-rail/']);
 });
 
-test('open, install, cancel, repair, and what it takes', async () => {
+for (const theme of ['light', 'slassgear']) test(`open, install, cancel, repair, and what it takes: ${theme}`, async () => {
+  const hangar = theme === 'slassgear';
   const rift = it.addTool('rift-frame', both), maps = it.addTool('silent-cartographer', { runtime: ['runtime-pack'], 'core-krea2': ['main', 'extra'] },
     { titles: { 'core-krea2': { 'zh-CN': 'Krea 2', en: 'Krea 2' } } });
   it.addTool('some-new-tool', { stuff: ['extra'] });
   await it.useSite(rift.lock);
   const before = readFileSync(it.at('shared/apps/rift-frame.json'), 'utf8');
-  run = await it.start();
-  await expect(region('已安装').getByRole('listitem')).toHaveCount(3);
-  await expect(row('Rift Frame')).toContainText('1 项未安装');
-  await expect(row('The Silent Cartographer')).toContainText('2 项未安装');
-  await expect(row('some-new-tool')).toContainText('版本 1.0.0');
-  await button('打开', row('Rift Frame')).click();
+  run = await it.start({ theme });
+  await (hangar ? expect(run.page.getByRole('tab')).toHaveCount(8) : expect(region('已安装').getByRole('listitem')).toHaveCount(3));
+  await expect(await shown('Rift Frame')).toContainText('1 项未安装');
+  await expect(await shown('The Silent Cartographer')).toContainText('2 项未安装');
+  await expect(await shown('some-new-tool')).toContainText('版本 1.0.0');
+  await button('打开', await shown('Rift Frame')).click();
   await expect.poll(rift.log).toMatch(/^1\.0\.0 args=0 appimage="" /);
 
   it.slow = true;
-  await button('管理', row('The Silent Cartographer')).click();
+  await button('管理', await shown('The Silent Cartographer')).click();
   await expect(region('运行环境与模型')).toContainText('Krea 2');
   await button('安装', region('运行环境与模型')).nth(1).click();
   await expect(run.page.getByTestId('task-strip')).toContainText('The Silent Cartographer · 安装 · Krea 2 · 正在下载');
   await button('返回').click();
-  await button('管理', row('Rift Frame')).click();
+  await button('管理', await shown('Rift Frame')).click();
   // Waits behind the first, which has begun with a model that both use.
   await region('运行环境与模型').getByRole('button', { name: /^(安装|继续下载)$/ }).click();
   await tab('任务').click();
@@ -68,7 +78,7 @@ test('open, install, cancel, repair, and what it takes', async () => {
   await expect(list).toHaveCount(2);
   await expect(list.nth(0)).toContainText('正在下载');
   await expect(list.nth(1)).toContainText('排队中');
-  await run.shot('tasks-zh');
+  await run.shot(`tasks-running-${theme}`);
   await button('取消', list.nth(0)).click();
   await expect(list.filter({ hasText: 'The Silent Cartographer' })).toContainText('已取消');
   it.slow = false;
@@ -77,15 +87,15 @@ test('open, install, cancel, repair, and what it takes', async () => {
   await expect(run.page.getByText('没有任务', { exact: true })).toBeVisible();
 
   await tab('工具').click();
-  await expect(row('Rift Frame')).toContainText('内容已就绪');
+  await expect(await shown('Rift Frame')).toContainText('内容已就绪');
   // What Rift Frame installed counts for the other tool as well.
-  await expect(row('The Silent Cartographer')).toContainText('1 项未安装');
+  await expect(await shown('The Silent Cartographer')).toContainText('1 项未安装');
   const model = path.join(it.at('home/Models/shared/test/main.safetensors')), good = readFileSync(model);
   writeFileSync(model, good.subarray(0, 1000));
   await tab('共用内容').click();
   await tab('工具').click();
-  await expect(row('Rift Frame')).toContainText('需要修复');
-  await button('管理', row('Rift Frame')).click();
+  await expect(await shown('Rift Frame')).toContainText('需要修复');
+  await button('管理', await shown('Rift Frame')).click();
   await button('检查并修复').click();
   await button('用下载的文件替换').click(); // Somebody wrote the file, so it takes a second yes.
   await expect.poll(() => existsSync(model) && readFileSync(model).equals(good)).toBe(true);
@@ -93,7 +103,6 @@ test('open, install, cancel, repair, and what it takes', async () => {
   await expect(region('体检')).toContainText('main 已就绪');
 
   await tab('共用内容').click();
-  await button('查看占用').click();
   await expect(region('占用与清理')).toContainText('用于 Rift Frame, The Silent Cartographer');
   await run.answer(it.at('big disk'));
   await button('更改', run.page.getByRole('group', { name: '模型' })).click();
@@ -103,7 +112,7 @@ test('open, install, cancel, repair, and what it takes', async () => {
   await expect(run.page.getByTestId('task-strip')).toHaveCount(0);
   expect(existsSync(model)).toBe(false);
   await tab('工具').click();
-  await expect(row('Rift Frame')).toContainText('内容已就绪');
+  await expect(await shown('Rift Frame')).toContainText('内容已就绪');
   expect(readFileSync(it.at('shared/apps/rift-frame.json'), 'utf8')).toBe(before);
   expect(maps.log()).toBe('');
   expect(run.errors).toEqual([]);
@@ -169,7 +178,7 @@ test('nothing is repaired below a tool that is open', async () => {
   }).toBe(true);
 });
 
-test('update a tool that is open, and go back', async () => {
+for (const theme of ['light', 'slassgear']) test(`update a tool that is open, and go back: ${theme}`, async () => {
   const rift = it.addTool('rift-frame', both, { stay: true });
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
   const files = {};
@@ -184,16 +193,16 @@ test('update a tool that is open, and go back', async () => {
   execFileSync(bin('kakunouko-release'), ['sign', it.at('payload.json'), it.at('site/latest.json'), `main=${it.at('key')}`]);
   it.setReleases({ 'rift-frame': { releaseUrls: [it.site + 'latest.json'], downloadBases: [it.site], keys: { main: key } } });
 
-  run = await it.start();
-  await expect(row('Rift Frame')).toContainText('可更新到 1.1.0');
-  await button('打开', row('Rift Frame')).click();
+  run = await it.start({ theme });
+  await expect(await shown('Rift Frame')).toContainText('可更新到 1.1.0');
+  await button('打开', await shown('Rift Frame')).click();
   await expect.poll(rift.log).toContain('1.0.0 ');
-  await button('管理', row('Rift Frame')).click();
+  await button('管理', await shown('Rift Frame')).click();
   const part = region('应用更新');
   await part.getByRole('button', { name: /^下载更新/ }).click();
   await button('重启并安装').click();
   await expect(run.page.getByTestId('task-strip')).toContainText('请关闭这个工具，之后自动安装');
-  await run.shot('update-waiting-zh');
+  await run.shot(`update-waiting-${theme}`);
   expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
   rift.quit();
   await expect.poll(rift.log).toContain('\n1.1.0 ');
@@ -239,6 +248,230 @@ test('a record with a wrong signature is refused', async () => {
   await expect(region('App updates')).toContainText('failed its signature check');
 });
 
+test('a look changes at once, stops nothing, and is not the third one unless chosen', async () => {
+  const rift = it.addTool('rift-frame', both);
+  await it.useSite(rift.lock);
+  mkdirSync(it.at('profile'), { recursive: true });
+  writeFileSync(it.at('profile/launcher.json'), JSON.stringify({ theme: 'neon', locale: 'zh-CN' })); // A look that does not exist.
+  run = await it.start();
+  const html = run.page.locator('html');
+  await expect(html).not.toHaveClass(/slassgear/);
+  await button('设置').click();
+  await expect(look('跟随系统')).toBeChecked();
+  await button('关闭').click();
+  await button('管理', row('Rift Frame')).click();
+  await run.answer(it.at('big disk'));
+  await tab('共用内容').click();
+  await button('更改', run.page.getByRole('group', { name: '模型' })).click();
+  await expect(run.page.getByText('把现有内容搬过去').or(run.page.getByText(it.at('big disk')))).toBeVisible();
+  it.slow = true;
+  await button('设置').click();
+  for (const [name, classes] of [['深色', 'dark'], ['SlassGear', 'dark slassgear'], ['浅色', ''], ['SlassGear', 'dark slassgear']]) {
+    await look(name).click();
+    await expect(html).toHaveClass(classes);
+  }
+  await button('关闭').click();
+  await expect(run.page.getByText(it.at('big disk'))).toBeVisible(); // What was begun is still there.
+  await button('取消').click();
+  await tab('工具').click();
+  await button('管理', await shown('Rift Frame')).click();
+  await button('安装', region('运行环境与模型')).click();
+  await expect(run.page.getByTestId('task-strip')).toContainText('正在下载');
+  await button('设置').click();
+  await look('深色').click();
+  await button('关闭').click();
+  await expect(region('运行环境与模型')).toBeVisible();
+  await expect(button('取消', region('运行环境与模型'))).toBeVisible();
+  it.slow = false;
+  await expect(button('检查并修复')).toBeVisible();
+  expect(it.requests.filter(name => name === 'main.safetensors')).toHaveLength(1);
+  await button('设置').click();
+  await look('SlassGear').click();
+  await expect(html).toHaveClass('dark slassgear');
+  expect(run.errors).toEqual([]);
+  await run.app.close();
+  run = await it.start();
+  await expect(run.page.locator('html')).toHaveClass('dark slassgear');
+  await expect(run.page.getByRole('tablist')).toBeVisible();
+});
+
+for (const theme of ['dark', 'slassgear']) test(`search with the keyboard alone: ${theme}`, async () => {
+  const rift = it.addTool('rift-frame', both), maps = it.addTool('silent-cartographer', both);
+  run = await it.start({ theme });
+  const { keyboard } = run.page, dialog = run.page.getByRole('dialog', { name: '搜索' }), options = dialog.getByRole('option');
+  for (const typed of ['rift', '像素角色', 'sg-01', 'SG 01']) {
+    await keyboard.press('Control+k');
+    await expect(dialog.getByRole('combobox')).toBeFocused();
+    await keyboard.type(typed);
+    await expect(options.first()).toContainText('打开 Rift Frame');
+    if (typed === 'rift') await run.shot(`search-${theme}`);
+    await keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+  await keyboard.press('Control+k');
+  await keyboard.type('安静');
+  await keyboard.press('Enter');
+  await expect.poll(maps.log).toMatch(/^1\.0\.0 /);
+  expect(rift.log()).toBe('');
+  await keyboard.press('Control+k');
+  await keyboard.type('rift');
+  await keyboard.press('ArrowDown');
+  await keyboard.press('Enter');
+  await expect(region('运行环境与模型')).toBeVisible();
+  await keyboard.press('Control+k');
+  await keyboard.type('nothing like this');
+  await expect(dialog.getByText('没有找到')).toBeVisible();
+  await keyboard.press('Control+k');
+  await expect(dialog).toHaveCount(0);
+  await button('搜索').click();
+  await keyboard.type('beat');
+  await keyboard.press('Enter');
+  expect(await run.asked()).toEqual(['https://slassgear.com/apps/cadence/']);
+  await keyboard.press('Control+k');
+  await keyboard.type('appearance light');
+  await keyboard.press('Enter');
+  await expect(run.page.locator('html')).toHaveClass('');
+  expect(run.errors).toEqual([]);
+});
+
+test('the hangar without tools, with the arrow keys, and what was opened last', async () => {
+  run = await it.start({ theme: 'slassgear' });
+  const stage = name => run.page.getByRole('tabpanel', { name }), tile = name => run.page.getByRole('tab', { name });
+  await expect(tile(/./)).toHaveCount(7);
+  await expect(stage('Rift Frame')).toContainText('装好的工具打开过一次后会出现在这里');
+  await run.shot('hangar-empty');
+  await tile('Rift Frame').press('ArrowLeft');
+  await expect(tile('Beat Cel')).toBeFocused();
+  await button('在线打开', stage('Beat Cel')).click();
+  await tile('Beat Cel').press('Home');
+  await button('官网', stage('Rift Frame')).click();
+  expect(await run.asked()).toEqual(['https://slassgear.com/apps/cadence/', 'https://slassgear.com/tools/h3-character-studio/']);
+  it.addTool('rift-frame', both);
+  it.addTool('shot-rail', both);
+  await button('打开', await shown('Shot Rail')).click();
+  await expect(stage('Shot Rail')).toContainText('上次打开 今天');
+  await run.app.close();
+  run = await it.start();
+  await expect(stage('Shot Rail')).toBeVisible();
+  expect(run.errors).toEqual([]);
+});
+
+for (const theme of ['light', 'slassgear']) test(`a tool that cannot be started, or is on another disk: ${theme}`, async () => {
+  const rift = it.addTool('rift-frame', both);
+  run = await it.start({ theme });
+  writeFileSync(rift.program, '');
+  chmodSync(rift.program, 0o644);
+  await button('打开', await shown('Rift Frame')).click();
+  await expect(run.page.getByRole('alert')).toContainText('没能打开');
+  await run.shot(`cannot-open-${theme}`);
+  await button('知道了').click();
+  await expect(run.page.getByRole('alert')).toHaveCount(0);
+  rmSync(it.at('tools'), { recursive: true }); // Its folder and the one above are gone, as with a disk.
+  await run.app.evaluate(({ app }) => { app.emit('browser-window-focus'); });
+  await expect(await shown('Rift Frame')).toContainText('所在磁盘未连接');
+  await expect(button('打开', await shown('Rift Frame'))).toBeDisabled();
+  await run.shot(`away-${theme}`);
+  expect(run.errors).toEqual([]);
+});
+
+for (const theme of ['light', 'slassgear']) test(`the keyboard goes back to where it was, and trouble is seen: ${theme}`, async () => {
+  const rift = it.addTool('rift-frame', both);
+  run = await it.start({ theme, size: [760, 540] });
+  const { keyboard } = run.page, dialog = run.page.getByRole('dialog');
+  await button('设置').press('Enter');
+  await expect(button('关闭')).toBeFocused();
+  await keyboard.press('Escape');
+  await expect(button('设置')).toBeFocused();
+  await expect(run.page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+  await button('搜索').press('Enter');
+  await keyboard.type('设置');
+  await keyboard.press('Enter');
+  await expect(run.page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(button('搜索')).toBeFocused();
+  await button('设置').press('Enter');
+  await look(theme === 'light' ? 'SlassGear' : '浅色').click();
+  await keyboard.press('Escape');
+  await expect(button('设置')).toBeFocused(); // Another button than before, in the other layout.
+  await button('管理', await shown('Rift Frame')).click();
+  await expect(region('体检')).toBeAttached();
+  await run.page.locator('main').evaluate(e => e.scrollTo(0, e.scrollHeight));
+  writeFileSync(rift.program, '');
+  chmodSync(rift.program, 0o644);
+  await keyboard.press('Control+k');
+  await keyboard.type('rift');
+  await keyboard.press('Enter');
+  await expect(run.page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await button('返回').press('Enter');
+  await expect(run.page.locator('[data-manage=rift-frame]')).toBeFocused();
+  await run.page.getByRole('alert').getByText('详细信息').click();
+  await button('知道了').click(); // Nothing lies over it.
+  await expect(run.page.getByRole('alert')).toHaveCount(0);
+  await button('管理', await shown('Rift Frame')).press('Enter');
+  await expect(button('返回')).toBeFocused();
+  await button('返回').press('Enter');
+  await keyboard.press('Control+k');
+  await keyboard.type('管理 rift');
+  await keyboard.press('Enter');
+  await expect(button('返回')).toBeFocused();
+  for (const look of ['深色', 'slassgear']) { // Into the other layout and back, from a button that goes with the old one.
+    await tab('任务').focus();
+    await keyboard.press('Control+k');
+    await keyboard.type(look);
+    await keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => run.page.evaluate(() => document.activeElement.tagName)).toBe('BUTTON');
+  }
+  rmSync(it.at('profile/launcher.json'));
+  mkdirSync(it.at('profile/launcher.json')); // Cannot be written.
+  await button('设置').click();
+  await look('深色').click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(run.errors).toEqual([]);
+});
+
+test('the machines on the tiles: only the chosen one and the one under the pointer move', async () => {
+  it.addTool('rift-frame', both);
+  it.addTool('my-own-tool', { stuff: ['extra'] });
+  run = await it.start({ theme: 'slassgear' });
+  const tile = name => run.page.getByRole('tab', { name });
+  await expect(run.page.locator('[role=tab] svg.sg-mech')).toHaveCount(7);
+  await expect(tile('my-own-tool').locator('img')).toBeVisible();
+  const drawn = name => tile(name).locator('svg.sg-mech').evaluate(e => e.innerHTML);
+  const moves = async name => { const first = await drawn(name); await run.page.waitForTimeout(400); return await drawn(name) !== first; };
+  await tile('Rift Frame').click();
+  await run.page.mouse.move(400, 200);
+  expect([await moves('Rift Frame'), await moves('Tape Deck')]).toEqual([true, false]);
+  await run.page.evaluate(() => dispatchEvent(new Event('blur')));
+  await expect.poll(() => moves('Rift Frame'), { timeout: 12_000 }).toBe(false); // Once its movement is over.
+  await tile('Shot Rail').hover();
+  expect(await moves('Shot Rail')).toBe(false);
+  await run.page.mouse.move(400, 200);
+  await run.page.evaluate(() => dispatchEvent(new Event('focus')));
+  expect(await moves('Rift Frame')).toBe(true);
+  await tile('Tape Deck').hover();
+  expect(await moves('Tape Deck')).toBe(true);
+  await run.page.mouse.move(400, 200);
+  await run.page.emulateMedia({ reducedMotion: 'reduce' });
+  await run.page.waitForTimeout(200);
+  expect(await moves('Rift Frame')).toBe(false);
+  expect(run.errors).toEqual([]);
+});
+
+test('the side bar knows of content that another tool installed', async () => {
+  const rift = it.addTool('rift-frame', both);
+  it.addTool('shot-rail', { upscale: ['main'] });
+  await it.useSite(rift.lock);
+  run = await it.start();
+  const dot = run.page.getByRole('complementary').getByRole('button', { name: '管理 Shot Rail' }).locator('[title]');
+  await expect(dot).toHaveAttribute('title', '1 项未安装');
+  await button('管理', row('Rift Frame')).click();
+  await button('安装', region('运行环境与模型')).click();
+  await expect(button('检查并修复')).toBeVisible();
+  await expect(dot).toHaveAttribute('title', '内容已就绪');
+});
+
 test('leaving while something runs asks first', async () => {
   const rift = it.addTool('rift-frame', both);
   await it.useSite(rift.lock);
@@ -258,7 +491,7 @@ test('leaving while something runs asks first', async () => {
   run = undefined;
 });
 
-for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-CN'], ['light', 'en']]) {
+for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-CN'], ['light', 'en'], ['slassgear', 'zh-CN'], ['slassgear', 'en']]) {
   test(`every page fits: ${theme} ${locale}`, async () => {
     const rift = it.addTool('rift-frame', both);
     it.addTool('silent-cartographer', { runtime: ['runtime-pack'], 'core-krea2': ['main'], 'core-moss': ['extra'], 'pack-sr-upscalers': ['main'] });
@@ -270,30 +503,35 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
     for (const [width, height] of [[1120, 760], [760, 540]]) {
       await run.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height]);
       await expect.poll(() => run.page.evaluate(() => innerWidth)).toBe(width);
-      const look = async name => {
-        const wide = await run.page.evaluate(() => [...document.querySelectorAll('main, header, dialog[open]')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.tagName));
+      const picture = async name => {
+        const wide = await run.page.evaluate(() => [...document.querySelectorAll('main, header, aside, [role=dialog], [role=tabpanel]')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.tagName));
         expect(wide, name).toEqual([]);
+        // Every button lies in the window from left to right with its whole text; the tiles may scroll.
+        const cut = await run.page.evaluate(() => [...document.querySelectorAll('button:not([role=tab])')].filter(e => {
+          const box = e.getBoundingClientRect();
+          return box.width > 0 && (box.left < 0 || box.right > innerWidth + 1 || !e.closest('aside') && e.scrollWidth > e.clientWidth + 1);
+        }).map(e => e.textContent || e.ariaLabel));
+        expect(cut, name).toEqual([]);
+        await run.page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
         await run.shot(`${name}-${width}-${theme}-${locale}`);
       };
       await tab(zh ? '工具' : 'Tools').click();
-      await expect(row('The Silent Cartographer')).toContainText(/\d/);
-      await expect(row('Rift Frame')).toContainText(zh ? '内容已就绪' : 'Everything is ready');
-      await look('tools');
-      await button(zh ? '管理' : 'Manage', row('The Silent Cartographer')).click();
+      await expect(await shown('The Silent Cartographer')).toContainText(/\d/);
+      await expect(await shown('Rift Frame')).toContainText(zh ? '内容已就绪' : 'Everything is ready');
+      await picture('tools');
+      await button(zh ? '管理' : 'Manage', await shown('The Silent Cartographer')).click();
       await expect(region(zh ? '体检' : 'Check-up')).toBeVisible();
-      await look('tool');
+      await picture('tool');
       await tab(zh ? '共用内容' : 'Shared content').click();
-      const usage = button(zh ? '查看占用' : 'Show what takes space');
       await expect(region(zh ? '占用与清理' : 'Space')).toBeVisible();
-      if (await usage.count()) await usage.click();
       await expect(run.page.getByText('main.safetensors').first()).toBeVisible();
-      await look('shared');
+      await picture('shared');
       await button(zh ? '设置' : 'Settings').click();
       await expect(run.page.getByRole('dialog')).toBeVisible();
-      await look('settings');
+      await picture('settings');
       await button(zh ? '关闭' : 'Close').click();
       await tab(zh ? '任务' : 'Tasks').click();
-      await look('tasks');
+      await picture('tasks');
     }
     expect(run.errors).toEqual([]);
   });

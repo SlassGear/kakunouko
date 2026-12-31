@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { bytes, pick, translator } from './text';
 import type { Locale, Updates } from './types';
-import { Bar, Button, ProblemLine, Section } from './ui';
+import { Bar, Button, LayoutContext, ProblemLine, Section, type Layout } from './ui';
 
 type Info = Awaited<ReturnType<Updates['get']>>;
 
@@ -38,7 +38,7 @@ function Step({ updates, info, locale }: { updates: Updates; info: Info; locale:
     </div>;
     case 'ready': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t('readyVersion', { version: s.version })}</p>
       <Button kind="primary" onClick={() => updates.installAndRestart()}>{t('restart')}</Button></div>;
-    case 'waiting': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t('waitingVersion', { version: s.version })}</p>
+    case 'waiting': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t(s.reason === 'tool-open' ? 'waitingClose' : 'waitingVersion', { version: s.version })}</p>
       <Button onClick={() => updates.cancel()}>{t('cancel')}</Button></div>;
     case 'installing': return <p>{t('installing', { version: s.version })}</p>;
     case 'failed': return <ProblemLine problem={s} locale={locale}><Button onClick={() => updates.check()}>{t('retry')}</Button></ProblemLine>;
@@ -58,16 +58,16 @@ export function UpdateNotice({ updates, locale }: { updates: Updates; locale: Lo
 }
 
 /** For the settings page. */
-export function UpdateSection({ updates, version, locale }: { updates: Updates; version: string; locale: Locale }) {
+export function UpdateSection({ updates, version, locale, layout = 'columns' }: { updates: Updates; version: string; locale: Locale; layout?: Layout }) {
   const info = useUpdates(updates);
   const t = useMemo(() => translator(locale), [locale]);
   const state = info?.state.state ?? 'idle';
   const still = ['idle', 'latest', 'available', 'failed'].includes(state);
-  return <Section title={t('app')} note={t('version', { version })}>
+  return <LayoutContext value={layout}><Section title={t('app')} note={t('version', { version })}>
     {info && <Step updates={updates} info={info} locale={locale} />}
     {still && <div className="flex flex-wrap gap-2">
       {state !== 'failed' && <Button onClick={() => updates.check()}>{t('check')}</Button>}
       {info?.previous && <Button kind="quiet" onClick={() => updates.prepareGoBack()}>{t('goBack', { version: info.previous.version })}</Button>}
     </div>}
-  </Section>;
+  </Section></LayoutContext>;
 }

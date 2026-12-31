@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import type { Environment, Snapshot, TaskName } from './model';
 import { bytes, explain, known, pick, problemOf, translator, type Key, type Translator } from './text';
 import type { BundleReport, Candidate, Feature, Finding, Kind, Locale, Problem, Status, Text } from './types';
-import { Button, Choice, Path, ProblemLine, ProgressLine, Section } from './ui';
+import { Button, Choice, LayoutContext, Path, ProblemLine, ProgressLine, Section, type Layout } from './ui';
 
 export const useEnvironment = (env: Environment): Snapshot => useSyncExternalStore(env.subscribe, () => env.snapshot);
 
@@ -17,6 +17,7 @@ export interface EnvironmentProps {
   logs?: string[];
   /** Only these parts, for an app that spreads them over several pages. */
   sections?: SectionName[];
+  layout?: Layout;
 }
 
 const all = ['components', 'locations', 'bundle', 'sources', 'usage', 'checkup'] as const;
@@ -71,7 +72,7 @@ function FeatureRow({ feature, ...x }: Shared & { feature: Feature }) {
       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{t('details', { count: list.length })}</summary>
       <ul className="mt-2 space-y-2">
         {list.map(s => <li key={s.id} className="flex items-baseline gap-3">
-          <span className="min-w-0 flex-1">{x.name(s.id)}{s.path && <span className="block text-muted-foreground"><Path>{s.path}</Path></span>}</span>
+          <span className="min-w-0 flex-1 wrap-anywhere">{x.name(s.id)}{s.path && <span className="block text-muted-foreground"><Path>{s.path}</Path></span>}</span>
           {s.kind === 'model' && s.state !== 'ready' && <button type="button" disabled={!!now.task} className="cursor-pointer underline underline-offset-3 disabled:opacity-50"
             onClick={async () => { const file = await env.bridge.chooseFile(); if (file) env.chooseModel(s.id, file, feature.id); }}>{t('useFile')}</button>}
           {s.chosen && <button type="button" disabled={!!now.task} className="cursor-pointer underline underline-offset-3 disabled:opacity-50"
@@ -254,7 +255,7 @@ function Space({ apps = {}, ...x }: Shared & Pick<EnvironmentProps, 'apps'>) {
       {list.map(u => <li key={u.path}><label className="flex items-start gap-2.5">
         <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary disabled:opacity-30" disabled={!u.removable || !!now.task} checked={selected.includes(u.path)}
           onChange={e => setSelected(e.target.checked ? [...selected, u.path] : selected.filter(p => p !== u.path))} />
-        <span className="min-w-0 flex-1">{x.name(ids.get(u.path) ?? u.component)}
+        <span className="min-w-0 flex-1 wrap-anywhere">{x.name(ids.get(u.path) ?? u.component)}
           <span className="block text-xs text-muted-foreground">{u.apps.length ? t('usedBy', { apps: u.apps.map(a => apps[a] ?? a).join(', ') }) : t(u.removable ? 'unused' : 'theirs')}</span>
           <span className="block text-muted-foreground"><Path>{u.path}</Path></span>
         </span>
@@ -298,7 +299,7 @@ const order = { error: 0, warning: 1, ok: 2 };
 const marks = { error: '×', warning: '!', ok: '✓' };
 
 /** The whole “environment and models” page. Apps may put their own sections around it. */
-export function EnvironmentPage({ env, locale, names = {}, apps, logs, sections = [...all] }: EnvironmentProps) {
+export function EnvironmentPage({ env, locale, names = {}, apps, logs, sections = [...all], layout = 'columns' }: EnvironmentProps) {
   const now = useEnvironment(env);
   const t = useMemo(() => translator(locale), [locale]);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -308,9 +309,9 @@ export function EnvironmentPage({ env, locale, names = {}, apps, logs, sections 
   if (problem) return <ProblemLine problem={problem} locale={locale}><Button onClick={load}>{t('retry')}</Button></ProblemLine>;
   if (!now.loaded) return <p className="text-sm text-muted-foreground">{t('starting')}</p>;
   const on = (name: SectionName) => sections.includes(name);
-  return <div className="text-foreground">
-    {on('components') && <Section title={t('components')}>{env.features.map(f => <FeatureRow key={f.id} {...x} feature={f} />)}</Section>}
-    {on('locations') && <Section title={t('locations')} note={t('shared')}>
+  return <LayoutContext value={layout}><div className="text-foreground">
+    {on('components') && <Section rows title={t('components')}>{env.features.map(f => <FeatureRow key={f.id} {...x} feature={f} />)}</Section>}
+    {on('locations') && <Section rows title={t('locations')} note={t('shared')}>
       <Place {...x} kind="models" title={t('models')} />
       <Place {...x} kind="components" title={t('packs')} />
       <Place {...x} kind="updates" title={t('updates')} />
@@ -319,5 +320,5 @@ export function EnvironmentPage({ env, locale, names = {}, apps, logs, sections 
     {on('sources') && <Section title={t('sources')} note={t('sourcesNote')}><Sources {...x} /></Section>}
     {on('usage') && <Section title={t('usage')} note={t('usageNote')}><Space {...x} apps={apps} /></Section>}
     {on('checkup') && <Section title={t('checkup')} note={t('checkupNote')}><Checkup {...x} logs={logs} /></Section>}
-  </div>;
+  </div></LayoutContext>;
 }

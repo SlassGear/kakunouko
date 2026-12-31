@@ -116,6 +116,7 @@ const table = {
   downloadingVersion: ['正在下载 {version}', 'Downloading {version}'],
   readyVersion: ['{version} 已准备好', '{version} is ready'],
   restart: ['重启并安装', 'Restart and install'],
+  waitingClose: ['关闭这个工具后自动安装 {version}', '{version} will be installed once you close the tool'],
   waitingVersion: ['当前任务结束后安装 {version}', '{version} will be installed when the current task ends'],
   installing: ['正在安装 {version}', 'Installing {version}'],
   goBack: ['退回 {version}', 'Go back to {version}'],

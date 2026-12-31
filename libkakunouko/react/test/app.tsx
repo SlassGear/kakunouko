@@ -34,11 +34,12 @@ const updates = {
 } as Updates;
 
 const query = new URLSearchParams(location.search);
+const layout = query.has('cards') ? 'cards' : undefined;
 const locale = (query.get('locale') ?? 'zh-CN') as Locale;
 document.documentElement.classList.toggle('dark', query.has('dark'));
 const env = new Environment(bridge, [{ id: 'all', title: { 'zh-CN': '图像生成', en: 'Image generation' } }]);
 createRoot(document.getElementById('root')!).render(<>
   <div className="mb-6"><UpdateNotice updates={updates} locale={locale} /></div>
-  <EnvironmentPage env={env} locale={locale} sections={query.get('sections')?.split(',') as SectionName[] | undefined} names={{ pack: { 'zh-CN': '运行环境', en: 'Runtime' }, model: { 'zh-CN': '主模型', en: 'Main model' } }} />
-  <UpdateSection updates={updates} version="1.0.0" locale={locale} />
+  <EnvironmentPage env={env} locale={locale} layout={layout} sections={query.get('sections')?.split(',') as SectionName[] | undefined} names={{ pack: { 'zh-CN': '运行环境', en: 'Runtime' }, model: { 'zh-CN': '主模型', en: 'Main model' } }} />
+  <UpdateSection updates={updates} version="1.0.0" locale={locale} layout={layout} />
 </>);
