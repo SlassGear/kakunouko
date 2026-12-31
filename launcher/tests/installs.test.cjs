@@ -54,6 +54,7 @@ test('an uninstalled tool, one on a missing disk, and a damaged file', t => {
   it.add('deck', { path: program, version: '1.1.0' });
   fs.rmSync(program);
   assert.deepEqual(seen(), []);
+  if (process.platform === 'win32') it.add('deck', { path: 'Q:\\tools\\deck\\Deck.exe', version: '1.1.0' }); // There the whole drive is missing.
   assert.deepEqual(seen(() => true), [['deck', '1.1.0', false]]);
   for (const text of ['', '{', 'null', '{"deck":1}', '{"deck":{"path":"near","version":"1"}}']) {
     write(path.join(root, 'installed.json'), text);
