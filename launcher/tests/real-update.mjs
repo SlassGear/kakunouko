@@ -145,7 +145,7 @@ async function askToUninstall(page, name) {
   if (await page.getByRole('button', { name: /^(返回|Back)$/ }).count() === 0) await page.getByRole('listitem', { name }).getByRole('button', { name: /^(管理|Manage)$/ }).click({ timeout: 60_000 });
   await page.getByRole('button', { name: /^(卸载…|Uninstall…)$/ }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText(/会保留|Kept/, { timeout: 30_000 });
+  await expect(dialog).toContainText(/会保留|Kept|不属于程序|not part of the program/, { timeout: 30_000 });
   return dialog;
 }
 const UNINSTALL = /^(卸载|Uninstall)$/;
