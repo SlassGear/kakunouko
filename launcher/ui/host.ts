@@ -1,6 +1,6 @@
 import { Environment, type Bridge, type Feature, type Problem, type Progress, type Text, type Updates, type UpdateState, type Notice } from '@slassgear/libkakunouko-react';
 import catalog from '../catalog.json';
-import type { UnitId } from './slassgear-vi';
+import type { UnitId } from 'slassgear-vi/sg-01';
 
 export type Locale = 'zh-CN' | 'en';
 export type Theme = 'system' | 'light' | 'dark' | 'slassgear';

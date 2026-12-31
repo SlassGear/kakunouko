@@ -4,7 +4,7 @@ import emblem from '../branding/emblem.svg';
 import { machineOf } from './art';
 import type { Locale } from './host';
 import { unitOf } from './names';
-import { UnitLogo } from './slassgear-vi';
+import { UnitLogo } from 'slassgear-vi/sg-01';
 import { explain, type T } from './text';
 
 export interface Shared { locale: Locale; t: T }
