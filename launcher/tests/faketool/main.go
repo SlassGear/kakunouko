@@ -45,9 +45,10 @@ func main() {
 	}
 	var config struct {
 		Kit, Lock, Log string
-		Stay           bool // until <program>.quit exists
+		Stay           bool // until resources/<program>.quit exists
 	}
-	data, err := os.ReadFile(self + ".json")
+	beside := filepath.Join(filepath.Dir(self), "resources", filepath.Base(self))
+	data, err := os.ReadFile(beside + ".json")
 	check(err)
 	check(json.Unmarshal(data, &config))
 
@@ -69,7 +70,7 @@ func main() {
 	fmt.Fprintf(log, "%s args=%d appimage=%q %s", version, len(os.Args)-1, os.Getenv("APPIMAGE"), answer)
 	check(log.Close())
 	for until := time.Now().Add(time.Minute); config.Stay && time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
-		if os.Remove(self+".quit") == nil {
+		if os.Remove(beside+".quit") == nil {
 			return
 		}
 	}

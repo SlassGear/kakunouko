@@ -1,5 +1,6 @@
 import { ArrowUpRight, FolderOpen } from 'lucide-react';
-import { EnvironmentPage, UpdateNotice, UpdateSection } from '@slassgear/libkakunouko-react';
+import { useMemo, useState } from 'react';
+import { EnvironmentPage, UpdateNotice, UpdateSection, type Problem, type Updates } from '@slassgear/libkakunouko-react';
 import { isWide } from './art';
 import { Badge } from './components/badge';
 import { Button } from './components/button';
@@ -14,9 +15,15 @@ export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: s
   const { t, locale } = x;
   const info = useUpdateInfo(app);
   // The download page has a part with the id of each tool's page.
-  const updates = updatesOf(app, pageOf(page.replace(/^tools\/(.+)\/$/, 'downloads/#$1'), locale));
+  const [refused, setRefused] = useState<Problem | null>(null);
+  const plain = updatesOf(app, pageOf(page.replace(/^tools\/(.+)\/$/, 'downloads/#$1'), locale));
+  // The section of the kit does not say why nothing starts.
+  const updates = useMemo<Updates>(() => ({ ...plain, download: async () => { setRefused(null); await plain.download().catch(setRefused); } }), [plain]);
   if (!info) return null;
-  if (info.active) return <UpdateSection updates={updates} version={version} locale={locale} layout="cards" />;
+  if (info.active) return <>
+    <UpdateSection updates={updates} version={version} locale={locale} layout="cards" />
+    {(refused || info.state.state === 'failed' && info.state.key === 'update.inside') && <div className="-mt-4 mb-7"><Trouble problem={refused ?? info.state as Problem} locale={locale}><Button onClick={() => ask(host.reveal(app))}>{t('reveal')}</Button></Trouble></div>}
+  </>;
   const state = info.state.state;
   return <Section title={t('update')} note={t('version', { version })}>
     <p className="text-muted-foreground">{note}</p>

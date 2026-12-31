@@ -16,13 +16,13 @@ const ownSize = (app: string, usage: Usage[] | null) => (usage ?? []).filter(row
 
 export interface Uninstaller {
   /** Whose dialog is open. */
-  asked: string | null; working: string | null; size: number; problem: Problem | null; done: { app: string; size: number; left: string } | null;
-  ask(app: string): void; close(): void; dismiss(): void; run(agreed: Removal): void;
+  asked: string | null; working: string | null; way: Removal['way'] | null; size: number; problem: Problem | null; done: { app: string; size: number; left: string } | null;
+  ask(app: string): void; close(): void; /** Files that were left are told until the user has seen it: `all`. */ dismiss(all?: boolean): void; run(agreed: Removal): void;
 }
 
 /** `finished` runs when a tool is gone, and hears whether the dialog was still open. The work goes on when the dialog is closed, and opens it again when it fails. */
 export function useUninstaller(usage: Usage[] | null, finished: (app: string, waited: boolean) => void): Uninstaller {
-  const [asked, setAsked] = useState<string | null>(null), [working, setWorking] = useState<string | null>(null);
+  const [asked, setAsked] = useState<string | null>(null), [working, setWorking] = useState<string | null>(null), [way, setWay] = useState<Removal['way'] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null), [done, setDone] = useState<Uninstaller['done']>(null);
   const size = useRef(0), end = useRef(finished), open = useRef(false);
   end.current = finished;
@@ -30,6 +30,7 @@ export function useUninstaller(usage: Usage[] | null, finished: (app: string, wa
   if (asked && !working) size.current = ownSize(asked, usage);
   async function run(app: string, agreed: Removal) {
     setProblem(null);
+    setWay(agreed.way);
     setWorking(app);
     const kept = size.current;
     try {
@@ -43,9 +44,9 @@ export function useUninstaller(usage: Usage[] | null, finished: (app: string, wa
     setWorking(null);
   }
   return {
-    asked, working, size: size.current, problem, done,
+    asked, working, way, size: size.current, problem, done,
     ask: app => { if (!working) { setProblem(null); setDone(null); } setAsked(working ?? app); },
-    close: () => setAsked(null), dismiss: () => setDone(null), run: agreed => { if (asked && !working) void run(asked, agreed); },
+    close: () => setAsked(null), dismiss: all => setDone(now => (now?.left && !all ? now : null)), run: agreed => { if (asked && !working) void run(asked, agreed); },
   };
 }
 
@@ -77,6 +78,14 @@ export function UninstallDialog({ app, uninstaller, tasks, here, windows, onTask
     return () => { gone = true; };
   }, [app, working, turn, busy]);
   useEffect(() => { if (working) cancel.current?.focus(); }, [working]); // The button that was pressed is off now.
+  // Somebody may have moved things in another window.
+  const blocked = look !== null && (look.inside.length > 0 || look.unread !== null || look.way === 'manual');
+  useEffect(() => {
+    if (!blocked) return;
+    const again = () => setTurn(now => now + 1);
+    addEventListener('focus', again);
+    return () => removeEventListener('focus', again);
+  }, [blocked]);
   const watch = look !== null && look.way !== 'manual' && !working;
   useEffect(() => {
     if (!watch) return;
@@ -86,11 +95,12 @@ export function UninstallDialog({ app, uninstaller, tasks, here, windows, onTask
     return () => { gone = true; clearTimeout(timer); };
   }, [app, watch]);
 
-  const manual = look?.way === 'manual', wizard = look?.way === 'wizard', folder = look !== null && look.part !== look.path;
+  const manual = look?.way === 'manual', wizard = (working ? uninstaller.way : look?.way) === 'wizard', folder = look !== null && look.part !== look.path;
   const free = look !== null && !look.unread && !look.inside.length;
   const ready = free && !manual && !look.running && !busy && !working;
   // What the dialog shows by itself needs no second word.
   const told = problem && !['remove.running', 'remove.busy', 'remove.inside'].includes(problem.key) ? problem : null;
+  const unfinished = problem?.key === 'remove.unfinished'; // Another one must not be started next to it.
   const reveal = <Button onClick={() => ask(host.reveal(app)).catch(setFailed)}>{t('reveal')}</Button>;
   const apps = windows && <Button onClick={() => ask(host.systemApps()).catch(setFailed)}>{t('systemApps')}</Button>;
   const waiting = <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted px-3 py-2.5"><p className="min-w-48 flex-1">{t('uninstallBusy')}</p><Button onClick={onTasks}>{t('seeTasks')}</Button></div>;
@@ -125,7 +135,7 @@ export function UninstallDialog({ app, uninstaller, tasks, here, windows, onTask
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         {here && manual && !working && <>{apps}{reveal}</>}
         <Button ref={cancel} onClick={close}>{t(working || manual || !here ? 'close' : 'cancel')}</Button>
-        {!manual && here && <Button variant="default" disabled={!ready} onClick={() => look && uninstaller.run(look)}>{t(working ? wizard ? 'uninstallWaiting' : 'uninstalling' : wizard ? 'uninstallOpen' : told ? 'retry' : 'uninstall')}</Button>}
+        {!manual && here && <Button variant="default" disabled={!ready} onClick={() => { if (unfinished) { uninstaller.ask(app); setTurn(turn + 1); } else if (look) uninstaller.run(look); }}>{t(working ? wizard ? 'uninstallWaiting' : 'uninstalling' : unfinished ? 'lookAgain' : wizard ? 'uninstallOpen' : told ? 'retry' : 'uninstall')}</Button>}
       </div>
     </DialogContent>
   </Dialog>;
@@ -136,9 +146,9 @@ export function UninstalledNotice({ uninstaller, onUsage, onDismiss, t }: Pick<S
   // The page of the tool is gone. Not on the button that would install it again.
   useEffect(() => { if (done && document.activeElement === document.body) button.current?.focus(); }, [done]);
   if (!done) return null;
-  return <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm">
+  return <div role="status" className="sticky top-3 z-20 mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm shadow-lg">
     <p className="min-w-60 flex-1">{t(done.size > 0 ? 'uninstalledKept' : 'uninstalled', { name: nameOf(done.app), size: bytes(done.size) })}{done.left && <> {t('uninstalledLeft')}<span className="mt-0.5 block font-mono text-xs break-all select-text">{done.left}</span></>}</p>
     <div className="flex gap-2">{done.size > 0 && <Button onClick={onUsage}>{t('seeUsage')}</Button>}
-      <Button ref={button} onClick={() => { dismiss(); onDismiss(); }}>{t('dismiss')}</Button></div>
+      <Button ref={button} onClick={() => { dismiss(true); onDismiss(); }}>{t('dismiss')}</Button></div>
   </div>;
 }

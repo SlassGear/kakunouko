@@ -101,7 +101,8 @@ function App({ start }: { start: Info }) {
   // Whoever closed the dialog and went on is not called back.
   const uninstaller = useUninstaller(usage, (app, waited) => { if (waited || managed === app) go('tools'); });
   // It may open by itself, when something went wrong.
-  useEffect(() => { if (uninstaller.asked) setDialog(null); }, [uninstaller.asked]);
+  const wasAsked = useRef(false);
+  useEffect(() => { if (uninstaller.asked) setDialog(null); else if (wasAsked.current) settle(); wasAsked.current = uninstaller.asked !== null; }, [uninstaller.asked]);
   // The word about what stays is not true any more.
   const cleaning = tasks.some(task => isActive(task) && task.name === 'clean');
   useEffect(() => { if (cleaning) uninstaller.dismiss(); }, [cleaning]);
@@ -128,9 +129,9 @@ function App({ start }: { start: Info }) {
         </div>}
         <main ref={main} className="min-h-0 flex-1 overflow-auto">
           <div className={stage ? 'flex min-h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
+            {uninstaller.done && <div className={stage ? 'shrink-0 px-10 max-[900px]:px-6' : 'contents'}><UninstalledNotice uninstaller={uninstaller} onUsage={() => { go('shared'); settle(); }} onDismiss={settle} t={t} /></div>}
             <div className={`space-y-3 empty:hidden ${stage ? 'shrink-0 px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
               <UpdateNotice updates={updatesOf(info.own, pageOf(OWN_PAGE, locale))} locale={locale} name={t('name')} />
-              <UninstalledNotice uninstaller={uninstaller} onUsage={() => { go('shared'); settle(); }} onDismiss={settle} t={t} />
             </div>
             {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} uninstall={() => uninstaller.ask(tool.app)} {...x} />
               : fresh ? <InstallPage key={fresh} app={fresh} windows={info.platform === 'win32'} {...x} />

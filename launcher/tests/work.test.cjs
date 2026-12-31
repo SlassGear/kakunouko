@@ -251,3 +251,15 @@ test('a fixed task cannot be cancelled', async () => {
   finish();
   assert.equal(await done, false);
 });
+
+test('an update stops at what somebody put into the folder, before the download and before the installation', async () => {
+  let files = ['/deck/songs'];
+  const { it, options, holds } = updates('launcher', { mustBeOwn: () => { if (files.length) throw failure('update.inside'); } });
+  assert.throws(() => it.download('x'), { key: 'update.inside' });
+  assert.deepEqual(holds, []);
+  await it.get('x');
+  await assert.rejects(options.x.managed.install('/none', '', async () => true), { key: 'update.inside' });
+  files = [];
+  await it.download('x');
+  assert.ok(holds.includes('download'));
+});

@@ -66,7 +66,7 @@ test('what is not from the package of the tool is seen, whatever it is', t => {
   write('Deck', 'resources', 'app.asar');
   write('Deck', 'locales', 'zh-CN.pak');
   assert.deepEqual(foreignIn(program), []);
-  const theirs = [write('Deck', 'Rift Frame', 'Rift Frame.exe'), write('Deck', 'x.safetensors'), write('Deck', 'tape-deck', 'song.wav'), write('Deck', 'notes.txt')].map(file => at('Deck', path.relative(at('Deck'), file).split(path.sep)[0]));
+  const theirs = [write('Deck', 'Rift Frame', 'Rift Frame.exe'), write('Deck', 'x.safetensors'), write('Deck', 'tape-deck', 'song.wav'), write('Deck', 'notes.txt'), write('Deck', 'version', 'x'), write('Deck', 'voices.pak', 'x')].map(file => at('Deck', path.relative(at('Deck'), file).split(path.sep)[0]));
   assert.deepEqual(foreignIn(program).sort(), theirs.sort());
 });
 
@@ -121,6 +121,7 @@ test('a closed wizard changes nothing, and a quiet one that did nothing has fail
   await assert.rejects(remove(program, 'quiet', { ...uninstaller(), entries }), { key: 'remove.failed', values: { path: program } });
   await assert.rejects(remove(program, 'quiet', { ...uninstaller({ error: 'EACCES' }), entries }), { key: 'remove.failed', message: /EACCES/ });
   await assert.rejects(remove(program, 'quiet', { ...uninstaller(), working: async () => true, entries, limit: 30 }), { key: 'remove.unfinished' });
+  await assert.rejects(remove(program, 'wizard', { ...uninstaller(), working: async () => { throw new Error('no tasklist'); }, entries }), { key: 'remove.unfinished' });
 });
 
 test('what was installed from here is forgotten, and the folder of the uninstaller is read', t => {

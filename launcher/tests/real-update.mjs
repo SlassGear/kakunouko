@@ -240,7 +240,15 @@ try {
     await expect(again.page.getByRole('main')).toContainText('9.0.0');
     await expect(again.page.getByRole('main')).toContainText(program);
     say('it is still known');
-    if (windows) await keepsModels(again.page, 'Tape Deck', program);
+    if (windows) {
+      const songs = path.join(path.dirname(program), 'songs.txt');
+      writeFileSync(songs, 'x');
+      execFileSync(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), ['--updated', '/S']);
+      expect(existsSync(program)).toBe(true);
+      say(`an update ${existsSync(songs) ? 'keeps' : 'deletes'} what is not its own`); // Which is why the launcher looks first.
+      rmSync(songs, { force: true });
+      await keepsModels(again.page, 'Tape Deck', program);
+    }
     await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program);
     stopAll();
     if (windows) await wizard(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), launcher);

@@ -350,6 +350,27 @@ test('a new place is for the next tool, not for the one that is on its way', asy
   await expect(run.page.getByTestId('task-strip')).toHaveCount(0); // Or leaving asks first.
 });
 
+test('an update that would delete what the user put next to the tool does not start', async () => {
+  test.skip(process.platform !== 'win32', 'Elsewhere only one file is replaced');
+  it.setReleases({ 'rift-frame': release('rift-frame') });
+  const rift = it.addTool('rift-frame', both), songs = path.join(rift.folder, 'my songs');
+  mkdirSync(songs);
+  run = await it.start();
+  await button('管理', row('Rift Frame')).click();
+  await run.page.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(run.page.getByRole('alert')).toContainText('my songs');
+  expect(it.requests.filter(name => /exe$/.test(name))).toEqual([]);
+  rmSync(songs, { recursive: true });
+  await run.page.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(button('重启并安装')).toBeVisible();
+  await expect(run.page.getByRole('alert')).toHaveCount(0);
+  mkdirSync(songs); // It came later.
+  await button('重启并安装').click();
+  await expect(run.page.getByRole('main')).toContainText('更新会清空程序文件夹');
+  expect(existsSync(songs)).toBe(true);
+  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
+});
+
 test('go back to an installer that is still there, without any address', async () => {
   const rift = it.addTool('rift-frame', both, { version: '1.1.0' });
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
@@ -785,7 +806,7 @@ test('a repair of another tool is waited for, not queued behind', async () => {
   run = await it.start();
   const pack = readdirSync(it.at('shared/components')).find(name => !name.startsWith('.'));
   rmSync(it.at('shared/components', pack, 'bin/tool'));
-  it.slow = true;
+  it.slow = 3000; // It is still at it when it is cancelled.
   const answer = run.page.evaluate(() => window.launcher.call(9001, 'rift-frame', 'repair', { feature: 'h3-comfyui' }).then(done => done.problem?.key));
   await expect(run.page.getByTestId('task-strip')).toBeVisible();
   const refused = await run.page.evaluate(() => Promise.all([window.launcher.removal('shot-rail'), window.launcher.uninstall('shot-rail', {})]).then(all => all.map(one => one.problem?.key)));
@@ -819,6 +840,13 @@ test('a tool that cannot go to the trash stays, and nothing else starts meanwhil
   await run.page.getByRole('combobox').fill('卸载 rift');
   await run.page.keyboard.press('Enter');
   const dialog = uninstalling('Rift Frame');
+  await expect(dialog).toBeVisible();
+  await run.page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => run.page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  await run.page.keyboard.press('Control+k');
+  await run.page.getByRole('combobox').fill('卸载 rift');
+  await run.page.keyboard.press('Enter');
   await button('卸载', dialog).click();
   const going = run.page.getByRole('dialog', { name: '正在卸载 Rift Frame' });
   await expect(going).toBeVisible();
@@ -890,6 +918,9 @@ test('who went on to another page stays there, and a tool that went by itself is
   const notice = run.page.getByRole('status').filter({ hasText: 'Rift Frame 已卸载' });
   await expect(notice).toBeVisible();
   await expect(run.page.getByRole('main')).toContainText(rail.program);
+  await run.page.evaluate(() => document.querySelector('main').scrollTo(0, 9999));
+  await expect(notice).toBeInViewport(); // Wherever one is on the page.
+  await run.shot('uninstalled-elsewhere');
   await tab('工具').click();
   await expect(notice).toHaveCount(0); // It is old news on the next page.
 

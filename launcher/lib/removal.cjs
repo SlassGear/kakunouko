@@ -62,11 +62,12 @@ function linksIn(folder) {
 }
 
 /** What Electron's package and its installer put next to a program on Windows, and what Windows itself adds. */
-const PACKAGED = [/^(resources|locales)$/, /\.(dll|pak)$/, /^(icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|v8_context_snapshot\.bin|snapshot_blob\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/];
+const FOLDERS = ['resources', 'locales'], FILES = [/\.(dll|pak)$/, /^(icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|v8_context_snapshot\.bin|snapshot_blob\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/];
 /** What somebody else put into the folder of a program, as songs, models or another tool. */
 function foreignIn(program) {
   const own = [path.basename(program), path.basename(uninstallerOf(program))].map(name => name.toLowerCase());
-  return fs.readdirSync(path.dirname(program)).filter(name => !own.includes(name.toLowerCase()) && !PACKAGED.some(known => known.test(name.toLowerCase()))).map(name => path.join(path.dirname(program), name));
+  const known = row => { const name = row.name.toLowerCase(); return row.isDirectory() ? FOLDERS.includes(name) : row.isFile() && (own.includes(name) || FILES.some(one => one.test(name))); };
+  return fs.readdirSync(path.dirname(program), { withFileTypes: true }).filter(row => !known(row)).map(row => path.join(path.dirname(program), row.name));
 }
 
 /** What the uninstaller could not delete, as files that something else has open: the folder, or '' without any. */
@@ -104,11 +105,12 @@ async function remove(program, way, { trash, entries, run = spawn, working = uni
   child.unref();
   const gone = async () => !fs.existsSync(program) && !(await entries()).some(entry => same(entry.path, program));
   // Slow is no failure: while the uninstaller works, nothing else may touch the tool.
-  let quiet = 0; // Between one process and the next there may be none for a moment.
+  let blind = 0, quiet = 0; // Between one process and the next there may be none for a moment.
   for (const end = Date.now() + limit; Date.now() < end;) {
     await pause(every);
     if (await gone()) return true;
-    quiet = await working(program).catch(() => true) ? 0 : quiet + 1;
+    quiet = await working(program).then(on => { blind = 0; return on; }, () => { blind++; return true; }) ? 0 : quiet + 1;
+    if (blind > 60) break; // Nobody can tell when it ends.
     if (quiet < 5) continue;
     if (await gone() || !fs.existsSync(program)) return true;
     if (way === 'wizard') return false;

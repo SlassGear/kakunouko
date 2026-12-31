@@ -308,6 +308,7 @@ function serve() {
     if (!['check', 'cancel'].includes(action)) notRemoving(name);
     if (['check', 'download', 'cancel', 'install', 'installAndRestart', 'prepareGoBack'].includes(action)) {
       if (action === 'install') {
+        if (removing.size) throw problem('tool.removing', 'A tool is being uninstalled'); // It could go into that folder.
         if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
         mustBeFree(placeOf(name)); // Before a long download.
       }
