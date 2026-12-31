@@ -145,7 +145,7 @@ function updates(own, more = {}) {
       options[o.kit.info.app] = o;
       return { state: { state: 'ready' }, notices: [], onChange: () => () => {}, cancel() {}, download: async () => { holds.push('download'); return { state: 'ready' }; }, previous: async () => null };
     },
-    ...more,
+    mustBeOwn() {}, ...more,
   });
   return { it, tasks, options, holds };
 }
