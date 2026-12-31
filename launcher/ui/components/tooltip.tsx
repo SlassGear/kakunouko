@@ -10,7 +10,7 @@ export function Named({ name, className = '', children }: { name: string; classN
     <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content data-slot="tooltip-content" side="right" sideOffset={6} aria-hidden
-        className={`z-50 rounded-md bg-foreground px-2.5 py-1 text-xs text-background animate-in fade-in-0 ${className}`}>{name}</TooltipPrimitive.Content>
+        className={`z-50 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground animate-in fade-in-0 ${className}`}>{name}</TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   </TooltipPrimitive.Root>;
 }

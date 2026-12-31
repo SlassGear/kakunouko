@@ -38,7 +38,7 @@ function Step({ updates, info, locale }: { updates: Updates; info: Info; locale:
     </div>;
     case 'ready': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t('readyVersion', { version: s.version })}</p>
       <Button kind="primary" onClick={() => updates.installAndRestart()}>{t('restart')}</Button></div>;
-    case 'waiting': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t('waitingVersion', { version: s.version })}</p>
+    case 'waiting': return <div className="flex flex-wrap items-center justify-between gap-3"><p>{t(s.reason === 'running' ? 'waitingClose' : 'waitingVersion', { version: s.version })}</p>
       <Button onClick={() => updates.cancel()}>{t('cancel')}</Button></div>;
     case 'installing': return <p>{t('installing', { version: s.version })}</p>;
     case 'failed': return <ProblemLine problem={s} locale={locale}><Button onClick={() => updates.check()}>{t('retry')}</Button></ProblemLine>;

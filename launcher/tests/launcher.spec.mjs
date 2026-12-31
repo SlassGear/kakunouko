@@ -265,7 +265,6 @@ test('a look changes at once, stops nothing, and is not the third one unless cho
   await button('更改', run.page.getByRole('group', { name: '模型' })).click();
   await expect(run.page.getByText('把现有内容搬过去').or(run.page.getByText(it.at('big disk')))).toBeVisible();
   it.slow = true;
-  void it.kakunouko(rift.lock, 'status');
   await button('设置').click();
   for (const [name, classes] of [['深色', 'dark'], ['SlassGear', 'dark slassgear'], ['浅色', ''], ['SlassGear', 'dark slassgear']]) {
     await look(name).click();
@@ -375,6 +374,82 @@ for (const theme of ['light', 'slassgear']) test(`a tool that cannot be started,
   expect(run.errors).toEqual([]);
 });
 
+for (const theme of ['light', 'slassgear']) test(`the keyboard goes back to where it was, and trouble is seen: ${theme}`, async () => {
+  const rift = it.addTool('rift-frame', both);
+  run = await it.start({ theme, size: [760, 540] });
+  const { keyboard } = run.page, dialog = run.page.getByRole('dialog');
+  await button('设置').press('Enter');
+  await expect(button('关闭')).toBeFocused();
+  await keyboard.press('Escape');
+  await expect(button('设置')).toBeFocused();
+  await button('搜索').press('Enter');
+  await keyboard.type('设置');
+  await keyboard.press('Enter');
+  await expect(run.page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(button('搜索')).toBeFocused();
+  await button('设置').press('Enter');
+  await look(theme === 'light' ? 'SlassGear' : '浅色').click();
+  await keyboard.press('Escape');
+  await expect(button('设置')).toBeFocused(); // Another button than before, in the other layout.
+  await button('管理', await shown('Rift Frame')).click();
+  await expect(region('体检')).toBeAttached();
+  await run.page.locator('main').evaluate(e => e.scrollTo(0, e.scrollHeight));
+  writeFileSync(rift.program, '');
+  chmodSync(rift.program, 0o644);
+  await keyboard.press('Control+k');
+  await keyboard.type('rift');
+  await keyboard.press('Enter');
+  await expect(run.page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await button('返回').press('Enter');
+  await expect(run.page.locator('[data-manage=rift-frame]')).toBeFocused();
+  await run.page.getByRole('alert').getByText('详细信息').click();
+  await button('知道了').click(); // Nothing lies over it.
+  await expect(run.page.getByRole('alert')).toHaveCount(0);
+  await button('管理', await shown('Rift Frame')).press('Enter');
+  await expect(button('返回')).toBeFocused();
+  expect(run.errors).toEqual([]);
+});
+
+test('the machines on the tiles: only the chosen one and the one under the pointer move', async () => {
+  it.addTool('rift-frame', both);
+  it.addTool('my-own-tool', { stuff: ['extra'] });
+  run = await it.start({ theme: 'slassgear' });
+  const tile = name => run.page.getByRole('tab', { name });
+  await expect(run.page.locator('[role=tab] svg.sg-mech')).toHaveCount(7);
+  await expect(tile('my-own-tool').locator('img')).toBeVisible();
+  const drawn = name => tile(name).locator('svg.sg-mech').evaluate(e => e.innerHTML);
+  const moves = async name => { const first = await drawn(name); await run.page.waitForTimeout(400); return await drawn(name) !== first; };
+  await tile('Rift Frame').click();
+  await run.page.mouse.move(400, 200);
+  expect([await moves('Rift Frame'), await moves('Tape Deck')]).toEqual([true, false]);
+  await run.page.evaluate(() => dispatchEvent(new Event('blur')));
+  await expect.poll(() => moves('Rift Frame'), { timeout: 12_000 }).toBe(false); // Once its movement is over.
+  await run.page.evaluate(() => dispatchEvent(new Event('focus')));
+  expect(await moves('Rift Frame')).toBe(true);
+  await tile('Tape Deck').hover();
+  expect(await moves('Tape Deck')).toBe(true);
+  await run.page.mouse.move(400, 200);
+  await run.page.emulateMedia({ reducedMotion: 'reduce' });
+  await run.page.waitForTimeout(200);
+  expect(await moves('Rift Frame')).toBe(false);
+  expect(run.errors).toEqual([]);
+});
+
+test('the side bar knows of content that another tool installed', async () => {
+  const rift = it.addTool('rift-frame', both);
+  it.addTool('shot-rail', { upscale: ['main'] });
+  await it.useSite(rift.lock);
+  run = await it.start();
+  const dot = run.page.getByRole('complementary').getByRole('button', { name: '管理 Shot Rail' }).locator('[title]');
+  await expect(dot).toHaveAttribute('title', '1 项未安装');
+  await button('管理', row('Rift Frame')).click();
+  await button('安装', region('运行环境与模型')).click();
+  await expect(button('检查并修复')).toBeVisible();
+  await expect(dot).toHaveAttribute('title', '内容已就绪');
+});
+
 test('leaving while something runs asks first', async () => {
   const rift = it.addTool('rift-frame', both);
   await it.useSite(rift.lock);
@@ -415,6 +490,7 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
           return box.width > 0 && (box.left < 0 || box.right > innerWidth + 1 || !e.closest('aside') && e.scrollWidth > e.clientWidth + 1);
         }).map(e => e.textContent || e.ariaLabel));
         expect(cut, name).toEqual([]);
+        await run.page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
         await run.shot(`${name}-${width}-${theme}-${locale}`);
       };
       await tab(zh ? '工具' : 'Tools').click();

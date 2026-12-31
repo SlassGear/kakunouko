@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft } from 'lucide-react';
-import { EnvironmentPage, UpdateNotice } from '@slassgear/libkakunouko-react';
+import { EnvironmentPage, UpdateNotice, type Problem } from '@slassgear/libkakunouko-react';
 import { Button } from './components/button';
 import { TooltipProvider } from './components/tooltip';
 import { Backdrop, HangarHome, Rail } from './hangar';
@@ -65,23 +65,30 @@ function App({ start }: { start: Info }) {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+  const [unsaved, setUnsaved] = useState<Problem | null>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [page, managed]);
+  // The button that led to a tool's page is gone there, and so is the one that led back.
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(managed ? '[data-back]' : `[data-manage="${CSS.escape(last.current ?? '')}"]`)?.focus();
+    last.current = managed;
+  }, [managed]);
 
   const tool = managed ? tools?.find(row => row.app === managed) : undefined;
   const home = page === 'tools' && !tool;
   const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;
-  const views = useViews(tools ?? none, home ? over : null);
+  const views = useViews(tools ?? none, `${home} ${over}`);
   const usage = useUsage(info.own, over);
-  const opener = useOpener();
+  const opener = useOpener(), trouble = opener.problem ?? unsaved;
   const apps = Object.fromEntries([...entries.map(e => e.app), ...(tools ?? []).map(row => row.app)].map(app => [app, nameOf(app)]));
 
   const x = { locale, t };
   const go = (next: Page) => { setManaged(null); setPage(next); };
   const manage = (app: string) => { setPage('tools'); setManaged(app); setChosen(app); };
-  const change = (part: Partial<Settings>) => { ask(host.settings(part)).then(saved => setInfo(now => ({ ...now, ...saved }))); };
+  const change = (part: Partial<Settings>) => { setUnsaved(null); ask(host.settings(part)).then(saved => setInfo(now => ({ ...now, ...saved })), setUnsaved); };
   const shown = chosen && (entries.some(e => e.app === chosen) || views.some(v => v.tool.app === chosen)) ? chosen : latestOf(views)?.tool.app ?? entries[0]!.app;
-  const navigation = { page, managed, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
+  const navigation = { page, managed: tool ? managed : null, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
   const stage = hangar && home; // Fills the window instead of scrolling.
 
   return <Hangar value={hangar}><TooltipProvider delayDuration={300}>
@@ -90,13 +97,15 @@ function App({ start }: { start: Info }) {
       {hangar ? <Rail {...navigation} /> : <Sidebar {...navigation} />}
       <div key="page" className={`relative z-10 flex min-w-0 flex-1 flex-col ${hangar ? '' : 'mt-2 overflow-hidden rounded-tl-xl border-t border-l border-border bg-card'}`}>
         <header className={`drag bar flex shrink-0 items-center gap-1.5 px-6 text-sm font-medium ${hangar ? 'h-12' : 'h-11.5 border-b border-border'}`}>
-          {tool && <Button variant="ghost" size="icon" className="-ml-2" onClick={() => setManaged(null)} aria-label={t('back')} title={t('back')}><ArrowLeft aria-hidden /></Button>}
+          {tool && <Button variant="ghost" size="icon" className="-ml-2" data-back onClick={() => setManaged(null)} aria-label={t('back')} title={t('back')}><ArrowLeft aria-hidden /></Button>}
           {!stage && <span className="truncate">{tool ? nameOf(tool.app) : t(page)}</span>}
         </header>
+        {trouble && <div className={`w-full shrink-0 ${stage ? 'absolute top-12 z-20 px-10 max-[900px]:px-6' : 'mx-auto max-w-4xl px-7 pt-4 max-[900px]:px-5'}`}>
+          <div className={`max-h-60 overflow-auto rounded-lg ${stage ? 'border border-border bg-popover shadow-2xl' : 'bg-card'}`}><Trouble problem={trouble} locale={locale}><Button onClick={() => { opener.dismiss(); setUnsaved(null); }}>{t('dismiss')}</Button></Trouble></div>
+        </div>}
         <main ref={main} className="min-h-0 flex-1 overflow-auto">
           <div className={stage ? 'flex h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
             <div className={`space-y-3 empty:hidden ${stage ? 'px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
-              {opener.problem && <div className="rounded-lg bg-card"><Trouble problem={opener.problem} locale={locale}><Button onClick={opener.dismiss}>{t('dismiss')}</Button></Trouble></div>}
               <UpdateNotice updates={updatesOf(info.own, '')} locale={locale} />
             </div>
             {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} {...x} />

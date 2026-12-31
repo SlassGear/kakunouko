@@ -40,8 +40,8 @@ export function Trouble({ problem, locale, children }: { problem: Problem; local
   return <div role="alert" className="space-y-2 rounded-lg bg-destructive/10 px-3 py-2.5 text-sm">
     <p className="break-words text-destructive">{explain(problem, locale)}</p>
     {problem.detail && <details className="text-xs text-muted-foreground">
-      <summary className="cursor-pointer">{problem.key}</summary>
-      <p className="mt-1 break-all whitespace-pre-wrap select-text">{problem.detail}</p>
+      <summary className="cursor-pointer">{locale === 'zh-CN' ? '详细信息' : 'Details'}</summary>
+      <p className="mt-1 break-all whitespace-pre-wrap select-text">{problem.detail} ({problem.key})</p>
     </details>}
     {children && <div className="flex flex-wrap gap-2">{children}</div>}
   </div>;

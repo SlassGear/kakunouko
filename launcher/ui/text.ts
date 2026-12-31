@@ -36,6 +36,7 @@ const table = {
   desktop: ['桌面应用', 'Desktop app'],
   local: ['本地程序', 'Local program'],
   web: ['网页工具', 'Web tool'],
+  disconnectedNote: ['这个工具所在的磁盘没有连接。接上后就能打开。', 'The disk with this tool is not connected. Connect it to open the tool.'],
   disconnected: ['所在磁盘未连接', 'Its disk is not connected'],
 
   allReady: ['内容已就绪', 'Everything is ready'],
@@ -97,7 +98,6 @@ const table = {
   'theme.dark': ['深色', 'Dark'],
   'theme.slassgear': ['SlassGear', 'SlassGear'],
   language: ['语言', 'Language'],
-  about: ['关于', 'About'],
   aboutNote: ['格纳库是可选的。卸载它不影响任何 SG 工具，也不会删除模型。', 'Kakunouko is optional. Removing it changes no SG tool and deletes no models.'],
   close: ['关闭', 'Close'],
   retry: ['重试', 'Try again'],

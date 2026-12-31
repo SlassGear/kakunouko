@@ -3,7 +3,6 @@
 @source '../../libkakunouko/react/src';
 
 @custom-variant dark (&:where(.dark, .dark *));
-@custom-variant hangar (&:where(.slassgear, .slassgear *));
 
 /* Latin letters and digits. Chinese comes from the system. */
 @font-face { font-family: Geist; src: url('./fonts/geist-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
@@ -55,7 +54,7 @@
   --secondary: #f1f1f3;
   --accent: #e9e9ec;
   --muted-foreground: #5f5f68;
-  --destructive: #c01717;
+  --destructive: #b01212;
   --border: #e4e4e7;
   --input: #cfcfd5;
   --ring: #71717a;
@@ -95,6 +94,7 @@
   --card: #17151ed9;
   --popover: #1d1a26;
   --primary: #ffffff;
+  --destructive: #ff9c9c;
   --primary-foreground: #121017;
   --secondary: #ffffff1a;
   --accent: #ffffff29;

@@ -88,8 +88,14 @@ async function open(name) {
 
 function start(tool) {
   return new Promise((resolve, reject) => {
-    const child = spawn(tool.path, [], { cwd: path.dirname(tool.path), detached: true, stdio: 'ignore', env: cleanEnvironment() });
-    child.once('error', error => reject(problem('tool.startFailed', String(error), { path: tool.path })));
+    const failed = error => reject(problem('tool.startFailed', String(error), { path: tool.path }));
+    let child;
+    try {
+      child = spawn(tool.path, [], { cwd: path.dirname(tool.path), detached: true, stdio: 'ignore', env: cleanEnvironment() });
+    } catch (error) {
+      return failed(error); // Some errors, as that of a broken file on Windows, do not come as an event.
+    }
+    child.once('error', failed);
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
@@ -112,8 +118,12 @@ const language = ({ locale }) => locale || (app.getLocale().startsWith('zh') ? '
 const BAR = 48;
 const ground = () => (settings.read().theme === 'slassgear' ? '#0b0a10' : nativeTheme.shouldUseDarkColors ? '#141417' : '#ffffff');
 const buttons = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#ededf0' : '#18181b', height: BAR });
+let worn = '';
+/** The system tells of its colours more often than they change. */
 function dress() {
-  if (!win || win.isDestroyed()) return;
+  const now = JSON.stringify([ground(), buttons()]);
+  if (!win || win.isDestroyed() || now === worn) return;
+  worn = now;
   win.setBackgroundColor(ground());
   if (process.platform !== 'darwin') win.setTitleBarOverlay(buttons());
 }
@@ -193,6 +203,7 @@ function serve() {
 }
 
 function createWindow() {
+  worn = JSON.stringify([ground(), buttons()]);
   win = new BrowserWindow({
     width: 1120, height: 760, minWidth: 760, minHeight: 540, show: false,
     backgroundColor: ground(), titleBarStyle: 'hidden', ...(process.platform !== 'darwin' && { titleBarOverlay: buttons() }),

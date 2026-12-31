@@ -274,3 +274,14 @@ test('only some of the parts', async t => {
   await page.getByRole('region', { name: 'Locations' }).waitFor();
   assert.deepEqual(await page.getByRole('region').evaluateAll(all => all.map(e => e.ariaLabel)), ['Locations', 'Space', 'App updates']);
 });
+
+test('as cards', async t => {
+  const it = await open(t, 'cards', '?cards');
+  const { page } = it;
+  const part = page.getByRole('region', { name: '存放位置' });
+  await part.waitFor();
+  const [title, first] = await Promise.all([part.getByRole('heading').boundingBox(), part.getByRole('group').first().boundingBox()]);
+  assert.ok(first.y >= title.y + title.height, 'the title is above its card');
+  await it.shot('8-cards');
+  assert.deepEqual(it.errors, []);
+});

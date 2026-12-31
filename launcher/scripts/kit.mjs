@@ -32,6 +32,8 @@ function addPackage(name, from) {
   for (const next of Object.keys(dependencies)) addPackage(next, folder);
 }
 for (const name of Object.keys(JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8')).dependencies)) addPackage(name, here);
+for (const name of ['tailwindcss', 'tw-animate-css']) addPackage(name, here); // Their styles are in the page.
+add('shadcn/ui', 'components', path.join(here, 'ui/components'));
 add('Geist and Geist Mono', 'fonts', path.join(here, 'ui/fonts'));
 const go = (...args) => execFileSync('go', args, { cwd: root, encoding: 'utf8' }).trim();
 add('Go', go('env', 'GOVERSION'), go('env', 'GOROOT'));

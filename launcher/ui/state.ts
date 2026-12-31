@@ -23,8 +23,8 @@ function conditionOf(tool: Tool, env: Environment | undefined): Pick<View, 'cond
   return { condition: missing ? 'missing' : 'ready', missing };
 }
 
-/** Looks again whenever `visit` changes, unless it is null. */
-export function useViews(tools: Tool[], visit: string | null): View[] {
+/** Looks again whenever `visit` changes. */
+export function useViews(tools: Tool[], visit: string): View[] {
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const envs = useRef(new Map<string, Environment>());
   const updates = useRef(new Map<string, UpdateInfo>());
@@ -38,7 +38,7 @@ export function useViews(tools: Tool[], visit: string | null): View[] {
         envs.current.set(key, env);
         stops.push(env.subscribe(draw));
         draw();
-        if (visit !== null) env.refresh().catch(() => {});
+        env.refresh().catch(() => {});
       }, () => {}); // Its own page says why.
     }
     return () => { gone = true; stops.forEach(stop => stop()); };

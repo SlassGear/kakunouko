@@ -17,7 +17,6 @@ const buttonVariants = cva(
         default: 'h-8 px-2.5',
         lg: 'h-11 rounded-xl px-5 text-base',
         icon: 'size-8',
-        'icon-lg': 'size-11 rounded-xl [&_svg:not([class*=\'size-\'])]:size-5',
       },
     },
     defaultVariants: { variant: 'outline', size: 'default' },

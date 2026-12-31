@@ -23,7 +23,7 @@ const pictures: Record<Theme, ReactNode> = {
 
 export function SettingsDialog({ info, t, onChange, onClose }: { info: Info; t: T; onChange(change: Partial<Settings>): void; onClose(): void }) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-w-[min(38rem,calc(100%-3rem))] p-6">
+    <DialogContent name="settings" className="max-w-[min(38rem,calc(100%-3rem))] p-6">
       <div className="mb-5 flex items-center justify-between"><DialogTitle>{t('settings')}</DialogTitle><DialogClose asChild><Button variant="ghost">{t('close')}</Button></DialogClose></div>
       <p id="look" className="mb-2 text-sm font-medium">{t('theme')}</p>
       <RadioGroup value={info.settings.theme} onValueChange={theme => onChange({ theme: theme as Theme })} aria-labelledby="look" className="grid-cols-4">
