@@ -43,8 +43,8 @@ async function install(tool, file, sha512) {
 
 /**
  * `find(app)` is the tool as registered now, `call` a call to its kakunouko, `hold(app, action)`
- * keeps that open meanwhile, `releases` has the addresses of release records by app, `setUp(app, file, sha512)`
- * installs a tool that is not there yet and resolves to its path, `installed(app, {path, version})` keeps what was
+ * keeps that open meanwhile, `releases` has the addresses of release records by app, `setUp(app, program, file, sha512)`
+ * installs a tool that is not there yet as `program`, `installed(app, {path, version})` keeps what was
  * installed until the tool says so itself, `after(app)` runs once a tool was replaced.
  */
 class Updates {
@@ -52,6 +52,7 @@ class Updates {
     Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own });
     tasks.on('cancel', task => this.changed(task.app)); // One that waits is not in the list of its tool any more.
     this.all = new Map();
+    this.places = new Map(); // Where a new tool goes, as it was when the user started it.
     this.queued = new Map(); // The version that waits for its turn in the list of tasks.
   }
 
@@ -82,7 +83,9 @@ class Updates {
         path: () => '',
         install: async (file, sha512) => {
           const { version } = updater.state;
-          await this.installed(app, { path: await this.setUp(app, file, sha512), version });
+          const program = this.places.get(app);
+          await this.setUp(app, program, file, sha512);
+          await this.installed(app, { path: program, version });
         },
       } : {
         version: () => this.find(app)?.version ?? '',
@@ -147,9 +150,13 @@ class Updates {
     return this.#fetch(app, 'update', wanted?.version ?? '', updater => updater.prepareGoBack());
   }
 
-  /** Downloads, checks and installs a tool that is not there yet, in one go. */
-  async install(app) {
-    if (!this.#get(app).fresh) return;
+  /** Where the tool goes that is being installed, if it is. */
+  placeOf(app) { return this.#fetching(app)?.name === 'setup' ? this.places.get(app) : undefined; }
+
+  /** Downloads, checks and installs a tool that is not there yet as `program`, in one go. */
+  async install(app, program) {
+    if (!this.#get(app).fresh || this.#fetching(app)) return;
+    this.places.set(app, program);
     await this.#fetch(app, 'setup', this.#get(app).state.version ?? '', async (updater, signal) => {
       if (this.find(app)) throw problem('cancelled', 'cancelled'); // It came in another way meanwhile.
       const state = await updater.download();

@@ -46,8 +46,8 @@ export async function ask<T>(answer: Answer<T>): Promise<T> {
   return result as T;
 }
 
-/** `program` is the name of the installed program, `lock` where a package has its list of components. `offline` is the row with the network drives on the download page. A `paused` tool has no downloads for now. */
-export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; program?: string; lock?: string; open?: string; offline?: string; paused?: boolean; about: Text; features?: Record<string, Text> }
+/** `program` is the name of the installed program, `lock` where a package has its list of components, from version `lockSince` on. `offline` is the row with the network drives on the download page. A `paused` tool has no downloads for now. */
+export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; program?: string; lock?: string; lockSince?: string; open?: string; offline?: string; paused?: boolean; about: Text; features?: Record<string, Text> }
 export const entries = catalog.tools as Entry[];
 export const entryOf = (app: string) => entries.find(e => e.app === app);
 const common = catalog.features as Record<string, Text>;

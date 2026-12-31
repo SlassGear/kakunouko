@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { Installs, registryKey, readEntry } = require('../lib/installs.cjs');
+const { Installs, reaches, registryKey, readEntry } = require('../lib/installs.cjs');
 const { listTools } = require('../lib/tools.cjs');
 
 function world(t) {
@@ -64,4 +64,8 @@ test('the entry of an installer in the registry', () => {
     '"UninstallString"="\\"C:\\\\Users\\\\小明\\\\My Apps\\\\Tape Deck\\\\Uninstall Tape Deck.exe\\" /currentuser"\r\n"DisplayVersion"="0.4.1"\r\n';
   assert.deepEqual(readEntry(text), { path: 'C:\\Users\\小明\\My Apps\\Tape Deck\\Tape Deck.exe', version: '0.4.1' });
   assert.equal(readEntry('Windows Registry Editor Version 5.00\r\n'), null);
+});
+
+test('from which version on a package has its list', () => {
+  for (const [version, want] of Object.entries({ '0.14.1': false, '0.15.0': true, '0.15.0-preview.1': true, '0.15.1': true, '1.0.0': true, '0.9.9': false })) assert.equal(reaches(version, '0.15.0'), want, version);
 });

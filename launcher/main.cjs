@@ -6,7 +6,7 @@ const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
-const { Installs, defaultFolder, programIn, setUp } = require('./lib/installs.cjs');
+const { Installs, reaches, defaultFolder, programIn, setUp } = require('./lib/installs.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -42,7 +42,10 @@ const lookUp = () => installs.lookUp(catalog.filter(tool => tool.program).map(to
 
 let tools = [];
 function readTools() {
-  const now = installs.merge(listTools(root), name => entryOf(name)?.lock);
+  const now = installs.merge(listTools(root), (name, version) => {
+    const { lock, lockSince } = entryOf(name) ?? {}; // Older versions keep their content elsewhere.
+    return lock && (!lockSince || reaches(version, lockSince)) ? lock : undefined;
+  });
   if (JSON.stringify(now) === JSON.stringify(tools)) return;
   tools = now;
   send('tools');
@@ -80,11 +83,7 @@ const updates = new Updates({
   call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
   releases: releases(),
   changed: name => send('updates', name),
-  setUp: async (name, file, sha512) => {
-    const program = placeOf(name);
-    await setUp(program, file, sha512, install);
-    return program;
-  },
+  setUp: (name, program, file, sha512) => setUp(program, file, sha512, install),
   installed: async (name, row) => {
     installs.add(name, row);
     await lookUp();
@@ -105,7 +104,7 @@ const updates = new Updates({
 
 /** Tools that are not here and can be installed from here. */
 const installable = name => Boolean(TARGET && entryOf(name)?.program && updates.active(name) && !tools.some(t => t.app === name));
-const placeOf = name => programIn(settings.read().folder || defaultFolder(), entryOf(name).program);
+const placeOf = name => updates.placeOf(name) ?? programIn(settings.read().folder || defaultFolder(), entryOf(name).program);
 
 async function open(name) {
   const tool = find(name);
@@ -181,7 +180,7 @@ function serve() {
   handle('installable', () => catalog.map(tool => tool.app).filter(installable));
   handle('place', async (name, choose) => {
     if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
-    if (choose) {
+    if (choose && !updates.placeOf(name)) {
       const { filePaths } = await dialog.showOpenDialog(win, { defaultPath: settings.read().folder || undefined, properties: ['openDirectory', 'createDirectory'] });
       if (filePaths[0]) settings.folder(filePaths[0]);
     }
@@ -237,7 +236,7 @@ function serve() {
     if (name !== OWN && !installable(name)) find(name);
     if (action === 'get') return updates.get(name);
     if (['check', 'download', 'cancel', 'install', 'installAndRestart', 'prepareGoBack'].includes(action)) {
-      const done = updates[action](name);
+      const done = action === 'install' ? updates.install(name, placeOf(name)) : updates[action](name);
       done?.catch?.(() => {}); // The state and the list of tasks say it.
       return action === 'check' ? done?.then(() => {}) : undefined;
     }

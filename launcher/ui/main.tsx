@@ -81,6 +81,12 @@ function App({ start }: { start: Info }) {
 
   const tool = managed ? tools?.find(row => row.app === managed) : undefined;
   const fresh = managed && !tool && installable.includes(managed) ? managed : undefined, inside = tool?.app ?? fresh;
+  // A tool was just installed: its page takes the place of the one that installed it.
+  const wasFresh = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (wasFresh.current && wasFresh.current === tool?.app && document.activeElement === document.body) document.querySelector<HTMLElement>('[data-open]')?.focus();
+    wasFresh.current = fresh;
+  }, [fresh, tool?.app]);
   const setups = tasks.filter(task => isActive(task) && task.name === 'setup').map(task => task.app);
   const home = page === 'tools' && !inside;
   const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;

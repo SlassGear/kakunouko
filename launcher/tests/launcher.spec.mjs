@@ -266,7 +266,7 @@ for (const theme of ['light', 'slassgear']) test(`install a tool that is not the
   expect(existsSync(program)).toBe(false);
   await start.click();
   await expect(run.page.getByRole('main')).toContainText(program); // Now the page of an installed tool.
-  await expect(button('打开')).toBeEnabled();
+  await expect(button('打开')).toBeFocused();
   await expect(region('应用更新')).toContainText('当前版本 1.1.0');
   await expect(region('应用更新')).toContainText('已是最新版本');
   expect(readFileSync(program).equals(readFileSync(bin('tool-1.1.0')))).toBe(true);
@@ -297,8 +297,8 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   await button('安装', row('Tape Deck')).click();
   await button('更改').click();
   await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
-  await expect(region('安装').getByRole('alert')).toContainText('安装没有完成');
-  await expect(button('重新安装')).toBeVisible();
+  await expect(region('安装').getByRole('alert')).toContainText('校验不通过');
+  await expect(button('重试')).toBeVisible();
   await run.shot('install-failed');
   expect(existsSync(placed(folder, 'Tape Deck'))).toBe(false);
   await button('返回').click();
@@ -308,9 +308,38 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   expect(readFileSync(taken, 'utf8')).toBe('mine');
   await run.answer(it.at('other'));
   await button('更改').click();
-  await button('重新安装').click();
+  await expect(region('安装').getByRole('alert')).toHaveCount(0); // That was about the old place.
+  await button('重试').click();
   await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // This one has no list for the launcher.
   expect(existsSync(placed(it.at('other'), 'Rift Frame'))).toBe(true);
+});
+
+test('a new place is for the next tool, not for the one that is on its way', async () => {
+  it.setReleases({ 'tape-deck': release('tape-deck'), 'rift-frame': release('rift-frame') });
+  run = await it.start();
+  const start = region('安装').getByRole('button', { name: /^安装 \(/ }), first = it.at('first'), second = it.at('second');
+  await run.answer(first, second);
+  await button('安装', row('Tape Deck')).click();
+  await button('更改').click();
+  it.slow = true;
+  await start.click();
+  await button('返回').click();
+  await expect(button('正在安装', row('Tape Deck'))).toBeVisible();
+  await button('安装', row('Rift Frame')).click();
+  await button('更改').click();
+  await expect(region('安装')).toContainText(second);
+  await start.click();
+  await expect(region('安装')).toContainText('排队中');
+  await button('取消', region('安装')).click();
+  await expect(tab('任务')).toContainText('1'); // One that never began is over at once.
+  await start.click();
+  await button('返回').click();
+  await button('正在安装', row('Tape Deck')).click();
+  await expect(region('安装')).toContainText(first);
+  await expect(button('更改')).toHaveCount(0);
+  it.slow = false;
+  await expect.poll(() => [placed(first, 'Tape Deck'), placed(second, 'Rift Frame')].map(existsSync), { timeout: 20_000 }).toEqual([true, true]);
+  expect(existsSync(placed(second, 'Tape Deck'))).toBe(false);
 });
 
 test('go back to an installer that is still there, without any address', async () => {
@@ -515,7 +544,7 @@ test('the hangar without tools, with the arrow keys, and what was opened last', 
   run = await it.start({ theme: 'slassgear' });
   const stage = name => run.page.getByRole('tabpanel', { name }), tile = name => run.page.getByRole('tab', { name });
   await expect(tile(/./)).toHaveCount(7);
-  await expect(stage('Rift Frame')).toContainText('就能在这里下载并安装');
+  await expect(stage('Rift Frame')).toContainText('工具打开过一次后会出现在这里');
   await run.shot('hangar-empty');
   await tile('Rift Frame').press('ArrowLeft');
   await expect(tile('Beat Cel')).toBeFocused();

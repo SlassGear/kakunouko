@@ -15,6 +15,13 @@ function defaultFolder(env = process.env) {
   return path.join(env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Programs');
 }
 
+/** Whether `version` is at least `since`. A preview counts as the version that it leads to. */
+function reaches(version, since) {
+  const [a, b] = [version, since].map(text => text.split('-')[0].split('.').map(Number));
+  const at = a.findIndex((n, i) => n !== b[i]);
+  return at < 0 || a[at] > b[at];
+}
+
 /** The program that installing `name` in `folder` makes. On Windows each tool has a folder of its own, which its uninstaller deletes. */
 const programIn = (folder, name) => (windows ? path.join(folder, name, `${name}.exe`) : path.join(folder, `${name.replaceAll(' ', '-')}.AppImage`));
 
@@ -29,7 +36,7 @@ async function setUp(program, file, sha512, put) {
     fs.mkdirSync(folder, { recursive: true });
     fs.accessSync(folder, fs.constants.W_OK);
   } catch (error) {
-    throw problem('file.denied', String(error), { file: folder });
+    throw problem('install.denied', String(error), { path: folder });
   }
   if (!windows) return put({ path: program }, file, sha512);
   const code = await new Promise((resolve, reject) => {
@@ -107,7 +114,7 @@ class Installs {
     this.registry = Object.fromEntries(rows.filter(([, row]) => row));
   }
 
-  /** `tools` as they named themselves, with what is known here. `lockIn(app)` is where a package has its list, if it has one. */
+  /** `tools` as they named themselves, with what is known here. `lockIn(app, version)` is where a package has its list, if it has one. */
   merge(tools, lockIn, away = awayDisk) {
     const all = new Map(tools.map(tool => [tool.app, tool])), ours = this.read();
     for (const app of new Set([...Object.keys(ours), ...Object.keys(this.registry)])) {
@@ -117,7 +124,7 @@ class Installs {
         this.#write(({ [app]: _, ...rest }) => rest); // It speaks for itself from now on.
         continue;
       }
-      const { path: program, version } = known ?? mine, connected = fs.existsSync(program), inside = lockIn(app);
+      const { path: program, version } = known ?? mine, connected = fs.existsSync(program), inside = lockIn(app, version);
       if (!connected && isGone(program, away)) continue;
       all.set(app, { app, version, path: program, connected, lock: named?.path === program ? named.lock : inside ? path.join(path.dirname(program), inside) : '' });
     }
@@ -125,4 +132,4 @@ class Installs {
   }
 }
 
-module.exports = { Installs, defaultFolder, programIn, setUp, registryKey, readEntry };
+module.exports = { reaches, Installs, defaultFolder, programIn, setUp, registryKey, readEntry };

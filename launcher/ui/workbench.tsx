@@ -119,7 +119,7 @@ export function Workbench({ views, installable, setups, opener, manage, ...x }: 
     {latest && <Latest view={latest} opener={opener} onManage={() => manage(latest.tool.app)} {...x} />}
     <section aria-label={t('installed')} className="space-y-2.5">
       {views.length === 0 ? <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border">
-        <div className="self-center p-8"><h1 className="text-xl font-semibold tracking-tight">{t('none')}</h1><p className="mt-1.5 text-sm text-muted-foreground">{t('noneNote')}</p></div>
+        <div className="self-center p-8"><h1 className="text-xl font-semibold tracking-tight">{t('none')}</h1><p className="mt-1.5 text-sm text-muted-foreground">{t(installable.length ? 'installHint' : 'noneNote')}</p></div>
         <img src={scene} alt="" draggable={false} className="h-60 w-full object-cover" />
       </div> : <>
         <h2 className="text-sm font-semibold">{t('installed')}</h2>

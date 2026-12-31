@@ -95,7 +95,7 @@ export function HangarHome({ views, installable, setups, chosen, onChoose, opene
             {entry.offline && <Button variant="secondary" size="lg" onClick={() => site(entry.offline!)}>{t('offline')}<ArrowUpRight aria-hidden /></Button>}
           </>}
         </div>
-        <p className="mt-3 max-w-[26rem] text-xs text-pretty text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : entry?.paused ? t('pausedNote') : !views.length && t('noneNote')}</p>
+        <p className="mt-3 max-w-[26rem] text-xs text-pretty text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : entry?.paused ? t('pausedNote') : installable.includes(chosen) ? t('installHint') : !views.length && !installable.length && t('noneNote')}</p>
         {!view && entry?.offline && <p className="mt-1.5 max-w-[26rem] text-xs text-pretty text-muted-foreground">{t('offlineNote')}</p>}
       </div>
       <Machine key={chosen} app={chosen} className={`absolute drop-shadow-[0_26px_30px_#000a] motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:zoom-in-95 ${
