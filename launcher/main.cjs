@@ -130,8 +130,9 @@ function notRemoving(name) {
 async function placesIn(program) {
   const folder = path.dirname(program), others = [app.getPath('exe'), ...tools.map(tool => tool.path).filter(file => file !== program)];
   const [locations, usage] = await Promise.all([sessions.call(OWN, 'locations.get'), sessions.call(OWN, 'usage')]);
-  const found = [...(process.platform === 'win32' ? foreignIn(program) : []), ...insideOf(folder, [root, ...others, ...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]), ...linksIn(folder)];
-  return outermost(found);
+  const shared = insideOf(folder, [...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]);
+  const found = [...(process.platform === 'win32' ? foreignIn(program) : []), ...insideOf(folder, [root, ...others]), ...shared, ...linksIn(folder)];
+  return { inside: outermost(found), movable: shared.length > 0 };
 }
 
 /** Work that keeps the shared folders for itself or changes where they are. */
@@ -144,8 +145,8 @@ async function removalOf(name) {
   if (sharing()) throw problem('remove.busy', 'The shared folders are in use'); // Or this would wait for hours.
   const way = wayOf(program, await entriesOf(name, app.getPath('userData'))), part = ownPart(program);
   // Without an answer nobody knows what would be deleted, so nothing is.
-  const [inside, unread] = part === program ? [[], null] : await placesIn(program).then(list => [list, null], error => [[], plain(error)]);
-  return { way, path: program, part, inside, unread, running: await isRunning(program) };
+  const found = part === program ? {} : await placesIn(program).catch(error => ({ unread: plain(error) }));
+  return { way, path: program, part, inside: [], movable: false, unread: null, ...found, running: await isRunning(program) };
 }
 
 /** Uninstalls the tool in the way that the user agreed to. Null: the user closed its uninstaller. */
@@ -275,8 +276,8 @@ function serve() {
     const lists = async () => (['usage', 'clean'].includes(method) ? { locks: await listsInReach(tools, locks()) } : {});
     const run = async (signal, report, more) => sessions.call(name, method, { ...params, ...(more ?? await lists()) }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
-      notRemoving(name);
-      if (removing.size && (ALONE.includes(method) || method === 'locations.set')) throw problem('tool.removing', 'A tool is being uninstalled'); // It was checked where they are.
+      if (!LOOKS.includes(method)) notRemoving(name);
+      if (removing.size && [...ALONE, 'locations.set', 'model.choose'].includes(method)) throw problem('tool.removing', 'A tool is being uninstalled'); // It was checked where they are.
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());
         // A list of a later format must not hide what takes space. Deleting then refuses.

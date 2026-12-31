@@ -719,6 +719,7 @@ for (const theme of ['light', 'slassgear']) test(`uninstall a tool, and what it 
   await run.shot(`uninstalled-${theme}`);
   await button('查看可清理的内容').click();
   await expect(notice).toHaveCount(0);
+  await expect(tab('共用内容')).toBeFocused();
   await expect(run.page.getByRole('main')).toContainText(`${size} 可以清理`);
   expect(run.errors).toEqual([]);
 
@@ -819,15 +820,21 @@ test('a tool that cannot go to the trash stays, and nothing else starts meanwhil
   await run.page.keyboard.press('Enter');
   const dialog = uninstalling('Rift Frame');
   await button('卸载', dialog).click();
-  await expect(dialog.getByRole('status')).toHaveText('正在卸载…');
+  const going = run.page.getByRole('dialog', { name: '正在卸载 Rift Frame' });
+  await expect(going).toBeVisible();
+  await expect(button('关闭', going)).toBeFocused();
+  await run.page.keyboard.press('Control+k');
+  await expect(run.page.getByRole('dialog')).toHaveCount(1);
   const keys = await run.page.evaluate(() => Promise.all([window.launcher.open('rift-frame'), window.launcher.uninstall('rift-frame', {}), window.launcher.updates('rift-frame', 'download'),
     window.launcher.call(9001, 'rift-frame', 'install', {}), window.launcher.call(9002, 'kakunouko-launcher', 'locations.set', { kind: 'models', path: '/x' })]).then(all => all.map(answer => answer.problem?.key)));
   expect(keys).toEqual(Array(5).fill('tool.removing'));
-  await button('关闭', dialog).click(); // It goes on, and says how it ended.
+  await button('关闭', going).click(); // It goes on, and says how it ended.
   await tab('任务').click();
   await expect(run.page.getByRole('listitem')).toContainText('卸载');
   await expect(button('取消')).toHaveCount(0);
+  await button('设置').click();
   await run.app.evaluate(() => globalThis.fail());
+  await expect(run.page.getByRole('dialog')).toHaveCount(1); // Not on top of the settings.
   await expect(dialog).toContainText(`程序还在 ${rift.program}`);
   await expect(button('打开所在文件夹', dialog)).toBeVisible();
   await run.shot('uninstall-failed');
@@ -859,10 +866,39 @@ test('a copy that has no uninstaller shows its folder, and what must not go with
   await it.kakunouko(rift.lock, 'locations', 'set', 'models', path.join(folder, 'my models'));
   await button('卸载…').click();
   await expect(dialog.getByRole('alert')).toContainText(path.join(folder, 'my models'));
+  await expect(dialog).not.toContainText('会保留');
   await run.shot('uninstall-inside');
   await button('去搬移', dialog).click();
   await expect(tab('共用内容')).toHaveAttribute('aria-current', 'page');
   expect(existsSync(program)).toBe(true);
+  expect(run.errors).toEqual([]);
+});
+
+test('who went on to another page stays there, and a tool that went by itself is not asked about', async () => {
+  test.skip(!linux, 'There it has to be in the registry');
+  const rift = it.addTool('rift-frame', both), rail = it.addTool('shot-rail', { upscale: ['main'] });
+  await it.useSite(rift.lock);
+  await it.kakunouko(rift.lock, 'install');
+  run = await it.start();
+  await run.app.evaluate(({ shell }) => { shell.trashItem = file => new Promise(resolve => { globalThis.go = () => { process.getBuiltinModule('fs').renameSync(file, `${file}.trashed`); resolve(); }; }); });
+  await askToUninstall('Rift Frame');
+  await button('卸载', uninstalling('Rift Frame')).click();
+  await button('关闭').click();
+  await tab('工具').click();
+  await button('管理', row('Shot Rail')).click();
+  await run.app.evaluate(() => globalThis.go());
+  const notice = run.page.getByRole('status').filter({ hasText: 'Rift Frame 已卸载' });
+  await expect(notice).toBeVisible();
+  await expect(run.page.getByRole('main')).toContainText(rail.program);
+  await tab('工具').click();
+  await expect(notice).toHaveCount(0); // It is old news on the next page.
+
+  await askToUninstall('Shot Rail');
+  rmSync(rail.program);
+  await button('卸载', uninstalling('Shot Rail')).click();
+  await expect(uninstalling('Shot Rail')).toContainText('Shot Rail 已经不在这台电脑上了');
+  await expect(run.page.getByRole('alert')).toHaveCount(0);
+  await button('关闭').click();
   expect(run.errors).toEqual([]);
 });
 
