@@ -1,9 +1,10 @@
 // The light and the dark look: a side bar, and the page as a panel next to it.
 import type { ReactNode } from 'react';
-import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings2, Settings as Gear } from 'lucide-react';
+import { ArrowUpRight, Download, HardDrive, LayoutGrid, ListChecks, Play, Search, Settings2, Settings as Gear } from 'lucide-react';
 import type { Usage } from '@slassgear/libkakunouko-react';
 import emblem from '../branding/emblem.svg';
 import { isWide, scene } from './art';
+import { Badge } from './components/badge';
 import { Button } from './components/button';
 import { Named } from './components/tooltip';
 import { ask, entries, entryOf, host, pageOf, type Entry } from './host';
@@ -76,14 +77,18 @@ function Row({ view, opener, onManage, t, locale }: Shared & { view: View; opene
 
 function CatalogCard({ entry, locale, t }: Shared & { entry: Entry }) {
   const go = (address: string) => ask(host.page(pageOf(address, locale)));
-  return <li className="sg-host flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-3" aria-label={nameOf(entry.app)}>
+  return <li className="sg-host flex flex-wrap content-center items-center gap-x-3 gap-y-2.5 rounded-xl border border-border bg-card px-3.5 py-3" aria-label={nameOf(entry.app)}>
     <Logo app={entry.app} size={36} />
     <div className="min-w-0 flex-1">
       <p className="flex items-baseline gap-2"><span className="truncate font-medium" title={nameOf(entry.app)}>{nameOf(entry.app)}</span><Code app={entry.app} /></p>
-      <p className="truncate text-xs text-muted-foreground">{roleOf(entry.app, locale)} · {t(entry.kind)}</p>
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entry.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{roleOf(entry.app, locale)} · {t(entry.kind)}</span></p>
     </div>
     {entry.open ? <Button onClick={() => go(entry.open!)}>{t('openWeb')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
       : <Button variant="ghost" onClick={() => go(entry.page)}>{t('site')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>}
+    {entry.offline && <div className="flex basis-full items-center gap-3 border-t border-border pt-2.5">
+      <Button onClick={() => go(entry.offline!)}><Download className="size-3.5" aria-hidden />{t('offline')}</Button>
+      <span className="min-w-0 text-xs text-muted-foreground">{t('offlineShort')}</span>
+    </div>}
   </li>;
 }
 

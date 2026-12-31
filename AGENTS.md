@@ -6,7 +6,7 @@ SG 桌面工具共用的下载、组件和更新。格式和规则见 [README.md
 - `python3 -m unittest discover -s libkakunouko/python/tests`：Python 客户端测试，会先构建并运行真实程序。
 - `cd libkakunouko/electron && npm ci && npm run build && npm test`；`npm run test:update` 用真实安装包更新再退回，`npm run test:managed` 替别的工具更新（Linux 都需要显示器或 `xvfb-run`）。
 - `cd libkakunouko/react && npm ci && npm run build && npm test`：设置页测试，需要 `npx playwright install chromium-headless-shell`；`SHOTS=<目录>` 保存截图。
-- `cd launcher && npm ci && npm run kit && npm run build && npm test && npm run test:e2e`：启动器（开发中，不随标签发布）；`npm run pack` 打包，`KAKUNOUKO_LAUNCHER_TEST_EXECUTABLE=<程序>` 让 E2E 测安装包。标志、动画和机体图片来自依赖 `slassgear-vi`，在 [SlassGear/slassgear-vi](https://github.com/SlassGear/slassgear-vi) 修改。
+- `cd launcher && npm ci && npm run kit && npm run build && npm test && npm run test:e2e`：启动器（推送 `launcher-v*` 标签发布）；`npm run pack` 打包，`KAKUNOUKO_LAUNCHER_TEST_EXECUTABLE=<程序>` 让 E2E 测安装包。标志、动画和机体图片来自依赖 `slassgear-vi`，在 [SlassGear/slassgear-vi](https://github.com/SlassGear/slassgear-vi) 修改。
 - 推送 `v*` 标签即发布：CI 通过后上传程序、Python wheel、两个 npm 包和 `checksums.txt`。
 - `CGO_ENABLED=0 go build -trimpath ./cmd/...`：构建，发布目标为 windows-x64 与 linux-x64。
 - 组件目录名和共享目录格式已在用户磁盘上，只能兼容地扩展。

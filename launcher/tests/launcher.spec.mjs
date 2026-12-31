@@ -32,8 +32,16 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   await button('在线打开', row('Null Matte')).click();
   await button('官网', row('Rift Frame')).click();
   expect(await run.asked()).toEqual(['https://slassgear.com/apps/matting/', 'https://slassgear.com/tools/h3-character-studio/']);
+  // The bundles on the network drives open at their row. A tool under review has none, and no other download.
+  for (const name of ['Rift Frame', 'Tape Deck']) await button('网盘离线包', row(name)).click();
+  expect((await run.asked()).slice(2)).toEqual(['https://slassgear.com/downloads/#h3-offline-win', 'https://slassgear.com/downloads/#ace-offline-win']);
+  await expect(button('网盘离线包')).toHaveCount(2);
+  for (const name of ['Shot Rail', 'The Silent Cartographer']) await expect(row(name)).toContainText('监修中');
+  await expect(run.page.getByText('监修中')).toHaveCount(2);
   await button('设置').click();
-  await expect(run.page.getByText('暂不提供更新')).toBeVisible();
+  await expect(run.page.getByText('不会自动更新')).toBeVisible();
+  await button('前往官网').click();
+  expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#kakunouko');
   await expect(button('检查更新')).toHaveCount(0);
   await expect(look('浅色')).toBeChecked();
   await look('深色').click();
@@ -45,8 +53,11 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   run = await it.start();
   await expect(run.page.locator('html')).toHaveClass('dark');
   await expect(run.page.getByText('No SG tools found yet')).toBeVisible();
+  await run.page.evaluate(() => document.querySelector('main').scrollTo(0, 9999));
+  await run.shot('workbench-empty-en');
   await button('Website', row('Shot Rail')).click();
-  expect(await run.asked()).toEqual(['https://slassgear.com/en/tools/shot-rail/']);
+  await button('Offline bundle', row('Tape Deck')).click();
+  expect(await run.asked()).toEqual(['https://slassgear.com/en/tools/shot-rail/', 'https://slassgear.com/en/downloads/#ace-offline-win']);
 });
 
 for (const theme of ['light', 'slassgear']) test(`open, install, cancel, repair, and what it takes: ${theme}`, async () => {
@@ -328,6 +339,12 @@ for (const theme of ['dark', 'slassgear']) test(`search with the keyboard alone:
   await keyboard.press('Enter');
   expect(await run.asked()).toEqual(['https://slassgear.com/apps/cadence/']);
   await keyboard.press('Control+k');
+  await keyboard.type('网盘');
+  await expect(options).toHaveText([/^Rift Frame 网盘离线包/, /^Tape Deck 网盘离线包/]);
+  await keyboard.type(' sg-03');
+  await keyboard.press('Enter');
+  expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#ace-offline-win');
+  await keyboard.press('Control+k');
   await keyboard.type('appearance light');
   await keyboard.press('Enter');
   await expect(run.page.locator('html')).toHaveClass('');
@@ -338,7 +355,7 @@ test('the hangar without tools, with the arrow keys, and what was opened last', 
   run = await it.start({ theme: 'slassgear' });
   const stage = name => run.page.getByRole('tabpanel', { name }), tile = name => run.page.getByRole('tab', { name });
   await expect(tile(/./)).toHaveCount(7);
-  await expect(stage('Rift Frame')).toContainText('装好的工具打开过一次后会出现在这里');
+  await expect(stage('Rift Frame')).toContainText('工具打开过一次后会出现在这里');
   await run.shot('hangar-empty');
   await tile('Rift Frame').press('ArrowLeft');
   await expect(tile('Beat Cel')).toBeFocused();
@@ -346,6 +363,12 @@ test('the hangar without tools, with the arrow keys, and what was opened last', 
   await tile('Beat Cel').press('Home');
   await button('官网', stage('Rift Frame')).click();
   expect(await run.asked()).toEqual(['https://slassgear.com/apps/cadence/', 'https://slassgear.com/tools/h3-character-studio/']);
+  await button('网盘离线包', stage('Rift Frame')).click();
+  expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#h3-offline-win');
+  await tile('The Silent Cartographer').click();
+  await expect(stage('The Silent Cartographer')).toContainText('监修中');
+  await expect(button('网盘离线包')).toHaveCount(0);
+  await run.shot('hangar-paused');
   it.addTool('rift-frame', both);
   it.addTool('shot-rail', both);
   await button('打开', await shown('Shot Rail')).click();
@@ -519,8 +542,20 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
       await expect(await shown('The Silent Cartographer')).toContainText(/\d/);
       await expect(await shown('Rift Frame')).toContainText(zh ? '内容已就绪' : 'Everything is ready');
       await picture('tools');
+      await (await shown('Tape Deck')).getByRole('button', { name: zh ? '网盘离线包' : 'Offline bundle' }).scrollIntoViewIfNeeded();
+      await picture('more');
+      const short = await run.page.evaluate(() => [...document.querySelectorAll('li [title]')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.title));
+      expect(short).toEqual([]);
+      await button(zh ? '管理' : 'Manage', await shown('Rift Frame')).click();
+      await expect(region(zh ? '网盘离线包' : 'Offline bundle download')).toContainText('1.0.0');
+      await button(zh ? '打开下载页' : 'Open the download page').click();
+      expect((await run.asked()).at(-1)).toBe(`https://slassgear.com/${zh ? '' : 'en/'}downloads/#h3-offline-win`);
+      await picture('tool-offline');
+      await tab(zh ? '工具' : 'Tools').click();
       await button(zh ? '管理' : 'Manage', await shown('The Silent Cartographer')).click();
       await expect(region(zh ? '体检' : 'Check-up')).toBeVisible();
+      await expect(run.page.getByRole('main').getByText(zh ? '监修中' : 'Under review')).toBeVisible();
+      await expect(button(zh ? '打开下载页' : 'Open the download page')).toHaveCount(0);
       await picture('tool');
       await tab(zh ? '共用内容' : 'Shared content').click();
       await expect(region(zh ? '占用与清理' : 'Space')).toBeVisible();

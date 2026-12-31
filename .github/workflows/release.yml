@@ -30,6 +30,8 @@ jobs:
           cache: npm
           cache-dependency-path: libkakunouko/*/package-lock.json
       - run: ./scripts/pack.sh "${GITHUB_REF_NAME#v}"
+      # The tags of the launcher are not versions of the kit.
+      - run: echo "GORELEASER_PREVIOUS_TAG=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^")" >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -37,3 +39,4 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
