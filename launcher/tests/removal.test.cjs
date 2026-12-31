@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { wayOf, ownPart, insideOf, linksIn, remove } = require('../lib/removal.cjs');
+const { wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('../lib/removal.cjs');
 const { Installs, valueIn } = require('../lib/installs.cjs');
 
 const windows = process.platform === 'win32';
@@ -54,7 +54,30 @@ test('what would be deleted with the folder, by its name or by where it really i
   assert.deepEqual(insideOf(at('Deck'), [...inside, ...outside]), inside);
   assert.deepEqual(insideOf(at('alias'), [at('Deck/models')]), [at('Deck/models')]);
   if (windows) assert.deepEqual(insideOf(at('Deck'), [at('DECK/MODELS')]), [at('DECK/MODELS')]);
-  assert.deepEqual(linksIn(at('Deck')), [at('Deck/out')]);
+  fs.symlinkSync(at(), at('Deck', 'models', 'up'), 'junction'); // It is not followed, or it would not end.
+  assert.deepEqual(linksIn(at('Deck')).sort(), [at('Deck/models/up'), at('Deck/out')]);
+  assert.deepEqual(outermost([at('Deck/models/a'), at('Deck/models'), at('Deck/models'), at('Deck/models 2'), at('Deck/..x')]), [at('Deck/models'), at('Deck/models 2'), at('Deck/..x')]);
+});
+
+test('what is not from the package of the tool is seen, whatever it is', t => {
+  const { at, write } = world(t), program = write('Deck', 'Tape Deck.exe');
+  // As in the packages of Rift Frame 0.15.0 and Tape Deck 0.3.2.
+  for (const name of ['chrome_100_percent.pak', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'ffmpeg.dll', 'icudtl.dat', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json', 'vulkan-1.dll', 'Uninstall Tape Deck.exe', 'desktop.ini']) write('Deck', name);
+  write('Deck', 'resources', 'app.asar');
+  write('Deck', 'locales', 'zh-CN.pak');
+  assert.deepEqual(foreignIn(program), []);
+  const theirs = [write('Deck', 'Rift Frame', 'Rift Frame.exe'), write('Deck', 'x.safetensors'), write('Deck', 'tape-deck', 'song.wav'), write('Deck', 'notes.txt')].map(file => at('Deck', path.relative(at('Deck'), file).split(path.sep)[0]));
+  assert.deepEqual(foreignIn(program).sort(), theirs.sort());
+});
+
+test('files that could not be deleted are told, and an empty folder goes', t => {
+  const { at, write } = world(t), file = write('Deck', 'open.dll');
+  assert.equal(leftOf(at('Deck')), at('Deck'));
+  assert.ok(fs.existsSync(file));
+  fs.rmSync(file);
+  assert.equal(leftOf(at('Deck')), '');
+  assert.equal(fs.existsSync(at('Deck')), false);
+  assert.equal(leftOf(at('Deck')), '');
 });
 
 test('moving to the trash never turns into deleting', async t => {
@@ -97,7 +120,7 @@ test('a closed wizard changes nothing, and a quiet one that did nothing has fail
   assert.deepEqual(wizard.calls[0][1], ['/allusers']);
   await assert.rejects(remove(program, 'quiet', { ...uninstaller(), entries }), { key: 'remove.failed', values: { path: program } });
   await assert.rejects(remove(program, 'quiet', { ...uninstaller({ error: 'EACCES' }), entries }), { key: 'remove.failed', message: /EACCES/ });
-  await assert.rejects(remove(program, 'quiet', { ...uninstaller(), working: async () => true, entries, limit: 30 }), { key: 'remove.failed', message: /in time/ });
+  await assert.rejects(remove(program, 'quiet', { ...uninstaller(), working: async () => true, entries, limit: 30 }), { key: 'remove.unfinished' });
 });
 
 test('what was installed from here is forgotten, and the folder of the uninstaller is read', t => {

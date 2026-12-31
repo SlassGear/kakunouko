@@ -157,7 +157,7 @@ async function uninstallFrom(page, name, app, program) {
   await page.screenshot({ path: path.join(shots, `real-uninstall-${app}-${process.platform}.png`) });
   await dialog.getByRole('button', { name: UNINSTALL }).click({ timeout: 60_000 });
   await expect(page.getByRole('status').filter({ hasText: /已卸载|was uninstalled/ })).toBeVisible({ timeout: 150_000 });
-  expect(existsSync(windows ? path.dirname(program) : program)).toBe(false);
+  expect(windows ? existsSync(path.dirname(program)) && ['the folder', ...readdirSync(path.dirname(program), { recursive: true })] : existsSync(program)).toBe(false);
   if (windows) { expect(await entries(app)).toEqual([]); expect(shortcuts(name)).toEqual([]); }
   await expect(page.getByRole('listitem', { name }).getByRole('button', { name: /^(安装|Install)$/ })).toBeVisible({ timeout: 60_000 });
   say(`${name} was uninstalled`);
@@ -174,9 +174,19 @@ async function keepsModels(page, name, program) {
   const dialog = await askToUninstall(page, name);
   await expect(dialog.getByRole('alert')).toContainText(inside);
   await expect(dialog.getByRole('button', { name: UNINSTALL })).toBeDisabled();
+  // Nor does the main process do it when the page asks.
+  const refused = () => page.evaluate(path => window.launcher.uninstall('tape-deck', { way: 'quiet', path }).then(answer => answer.problem?.key), program);
+  expect(await refused()).toBe('remove.inside');
   await dialog.getByRole('button', { name: /^(取消|Cancel)$/ }).click();
   await call('locations.set', { kind: 'models', path: before, keep: false });
-  say('models in its folder are in the way');
+  rmSync(inside, { recursive: true, force: true, maxRetries: 40, retryDelay: 500 }); // Until kakunouko lets go of it.
+  const songs = path.join(path.dirname(program), '我的 songs');
+  mkdirSync(songs);
+  await expect((await askToUninstall(page, name)).getByRole('alert')).toContainText(songs);
+  expect(await refused()).toBe('remove.inside');
+  await page.keyboard.press('Escape');
+  rmSync(songs, { recursive: true });
+  say('models and songs in its folder are in the way');
 }
 
 /** Windows, with a tool that was installed for all users: its own uninstaller opens, and closing it changes nothing. */

@@ -776,6 +776,27 @@ test('a tool that runs or has work to do is not uninstalled', async () => {
   expect(run.errors).toEqual([]);
 });
 
+test('a repair of another tool is waited for, not queued behind', async () => {
+  const rift = it.addTool('rift-frame', both);
+  it.addTool('shot-rail', { upscale: ['main'] });
+  await it.useSite(rift.lock);
+  await it.kakunouko(rift.lock, 'install');
+  run = await it.start();
+  const pack = readdirSync(it.at('shared/components')).find(name => !name.startsWith('.'));
+  rmSync(it.at('shared/components', pack, 'bin/tool'));
+  it.slow = true;
+  const answer = run.page.evaluate(() => window.launcher.call(9001, 'rift-frame', 'repair', { feature: 'h3-comfyui' }).then(done => done.problem?.key));
+  await expect(run.page.getByTestId('task-strip')).toBeVisible();
+  const refused = await run.page.evaluate(() => Promise.all([window.launcher.removal('shot-rail'), window.launcher.uninstall('shot-rail', {})]).then(all => all.map(one => one.problem?.key)));
+  expect(refused).toEqual(['remove.busy', 'remove.busy']);
+  await askToUninstall('Shot Rail');
+  await expect(uninstalling('Shot Rail')).toContainText('有任务还没完成');
+  await run.page.evaluate(() => window.launcher.cancel(9001));
+  expect(await answer).toBe('cancelled');
+  await expect(uninstalling('Shot Rail')).toContainText(linux ? '会保留' : '不能在这里自动卸载'); // By itself.
+  await expect(uninstalling('Shot Rail')).not.toContainText('有任务还没完成');
+});
+
 test('only what no other tool needs is counted as its own', async () => {
   test.skip(!linux, 'There it has to be in the registry');
   const rift = it.addTool('rift-frame', both);

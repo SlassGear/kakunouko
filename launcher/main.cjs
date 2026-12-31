@@ -7,7 +7,7 @@ const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
 const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp, entriesOf } = require('./lib/installs.cjs');
-const { wayOf, ownPart, insideOf, linksIn, remove } = require('./lib/removal.cjs');
+const { wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('./lib/removal.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -126,26 +126,32 @@ function notRemoving(name) {
   if (removing.has(name)) throw problem('tool.removing', `${name} is being uninstalled`);
 }
 
-/** All that would be lost with a folder that is deleted: the places of shared content, single models, and links. */
-async function placesIn(folder) {
+/** All that would be lost with the folder of a program: shared content, other tools, links, and what is not from its package. */
+async function placesIn(program) {
+  const folder = path.dirname(program), others = [app.getPath('exe'), ...tools.map(tool => tool.path).filter(file => file !== program)];
   const [locations, usage] = await Promise.all([sessions.call(OWN, 'locations.get'), sessions.call(OWN, 'usage')]);
-  return [...insideOf(folder, [root, ...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]), ...linksIn(folder)];
+  const found = [...(process.platform === 'win32' ? foreignIn(program) : []), ...insideOf(folder, [root, ...others, ...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]), ...linksIn(folder)];
+  return outermost(found);
 }
+
+/** Work that keeps the shared folders for itself or changes where they are. */
+const sharing = () => tasks.active().some(task => ALONE.includes(task.name) || task.name.startsWith('locations.'));
 
 /** How a tool can be uninstalled, and what is in the way of it. */
 async function removalOf(name) {
   const { path: program, connected } = find(name);
   if (!connected) throw problem('tool.offline', `${program} is not connected`, { folder: path.dirname(program) });
+  if (sharing()) throw problem('remove.busy', 'The shared folders are in use'); // Or this would wait for hours.
   const way = wayOf(program, await entriesOf(name, app.getPath('userData'))), part = ownPart(program);
   // Without an answer nobody knows what would be deleted, so nothing is.
-  const [inside, unread] = part === program ? [[], null] : await placesIn(part).then(list => [list, null], error => [[], plain(error)]);
+  const [inside, unread] = part === program ? [[], null] : await placesIn(program).then(list => [list, null], error => [[], plain(error)]);
   return { way, path: program, part, inside, unread, running: await isRunning(program) };
 }
 
-/** Uninstalls the tool in the way that the user agreed to. False: the user closed its uninstaller. */
+/** Uninstalls the tool in the way that the user agreed to. Null: the user closed its uninstaller. */
 async function uninstall(name, agreed) {
   notRemoving(name);
-  if (tasks.active().some(t => t.app === name || t.name.startsWith('locations.'))) throw problem('remove.busy', `${name} has unfinished tasks`);
+  if (sharing() || tasks.active(name).length) throw problem('remove.busy', `${name} has unfinished tasks`);
   removing.add(name);
   try {
     await Promise.all([sessions.renew(name), sessions.renew(UPDATES + name)]);
@@ -158,9 +164,9 @@ async function uninstall(name, agreed) {
       if (!await remove(now.path, now.way, { trash: file => shell.trashItem(file), entries: () => entriesOf(name, app.getPath('userData')) })) throw problem('cancelled', 'cancelled');
     });
     installs.forget(name);
-    return true;
+    return { left: now.part === now.path ? '' : leftOf(now.part) };
   } catch (error) {
-    if (error.key === 'cancelled') return false;
+    if (error.key === 'cancelled') return null;
     throw error;
   } finally {
     removing.delete(name);
@@ -270,7 +276,7 @@ function serve() {
     const run = async (signal, report, more) => sessions.call(name, method, { ...params, ...(more ?? await lists()) }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
       notRemoving(name);
-      if (removing.size && method.startsWith('locations.') && WORK.includes(method)) throw problem('tool.removing', 'A tool is being uninstalled'); // It was checked where they are.
+      if (removing.size && (ALONE.includes(method) || method === 'locations.set')) throw problem('tool.removing', 'A tool is being uninstalled'); // It was checked where they are.
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());
         // A list of a later format must not hide what takes space. Deleting then refuses.

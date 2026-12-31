@@ -29,7 +29,7 @@ interface Host {
   reveal(app: string): Answer<void>;
   removal(app: string): Answer<Removal>;
   running(app: string): Answer<boolean>;
-  uninstall(app: string, agreed: Removal): Answer<boolean>;
+  uninstall(app: string, agreed: Removal): Answer<{ left: string } | null>;
   systemApps(): Answer<void>;
   page(address: string): Answer<void>;
   choose(kind: 'folder' | 'file' | 'save', name?: string): Answer<string | null>;
