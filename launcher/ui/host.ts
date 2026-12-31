@@ -3,10 +3,10 @@ import catalog from '../catalog.json';
 import type { UnitId } from './slassgear-vi';
 
 export type Locale = 'zh-CN' | 'en';
-export type Theme = 'system' | 'light' | 'dark';
+export type Theme = 'system' | 'light' | 'dark' | 'slassgear';
 export interface Settings { theme: Theme; locale: Locale | '' }
 export interface Info { version: string; own: string; settings: Settings; locale: Locale; platform: string }
-export interface Tool { app: string; version: string; path: string; connected: boolean; updates: boolean }
+export interface Tool { app: string; version: string; path: string; connected: boolean; updates: boolean; opened: string | null }
 export interface Task {
   id: number; app: string; name: string; feature?: string; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   progress: (Omit<Progress, 'stage'> & { stage: Progress['stage'] | 'closing'; reason?: string; percent?: number }) | null;
@@ -44,7 +44,7 @@ export async function ask<T>(answer: Answer<T>): Promise<T> {
   return result as T;
 }
 
-export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; open?: string; features?: Record<string, Text> }
+export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; open?: string; about: Text; features?: Record<string, Text> }
 export const entries = catalog.tools as Entry[];
 export const entryOf = (app: string) => entries.find(e => e.app === app);
 const common = catalog.features as Record<string, Text>;

@@ -1,0 +1,57 @@
+import { useState, type ReactNode } from 'react';
+import { ArrowUpRight, HardDrive, LayoutGrid, ListChecks, Moon, Settings as Gear, Settings2, Sun, SunMoon, Warehouse } from 'lucide-react';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './components/command';
+import { Dialog, DialogContent, DialogTitle } from './components/dialog';
+import { ask, entries, host, pageOf, type Theme } from './host';
+import type { Page } from './main';
+import { nameOf, unitOf } from './names';
+import { Code, Logo, type Shared } from './parts';
+import type { Opener, View } from './state';
+
+/** Every part of what was typed has to be in the names. Better than letters far apart. */
+const match = (_value: string, typed: string, words: string[] = []) => {
+  const all = words.join(' ').toLowerCase();
+  return typed.toLowerCase().split(/\s+/).every(part => all.includes(part)) ? 1 : 0;
+};
+
+export function SearchDialog({ views, opener, go, manage, settings, setTheme, onClose, t, locale }: Shared & {
+  views: View[]; opener: Opener; go(page: Page): void; manage(app: string): void; settings(): void; setTheme(theme: Theme): void; onClose(): void;
+}) {
+  const [typed, setTyped] = useState('');
+  const rest = entries.filter(entry => !views.some(view => view.tool.app === entry.app));
+  const site = (address: string) => ask(host.page(pageOf(address, locale)));
+  // In both languages, and with the number written in any way.
+  const namesOf = (app: string) => { const unit = unitOf(app); return unit ? [unit.name, unit.zh, unit.en.role, `SG-${unit.id}`, `SG${unit.id}`, `SG ${unit.id}`] : [app]; };
+  const item = (id: string, icon: ReactNode, text: string, words: string[], action: () => void, { app, disabled }: { app?: string; disabled?: boolean } = {}) =>
+    <CommandItem key={id} value={id} keywords={[text, ...words]} disabled={disabled} onSelect={() => { onClose(); action(); }}>{icon}<span className="min-w-0 truncate">{text}</span>{app && <span className="ml-auto"><Code app={app} /></span>}</CommandItem>;
+  const small = 'size-4 mx-1 text-muted-foreground';
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent className="top-[12vh] max-w-[min(36rem,calc(100%-3rem))] translate-y-0 overflow-hidden">
+      <DialogTitle className="sr-only">{t('search')}</DialogTitle>
+      <Command filter={match} loop label={t('search')}>
+        <CommandInput value={typed} onValueChange={setTyped} placeholder={t('searchFor')} />
+        <CommandList label={t('search')}>
+          <CommandEmpty>{t('searchNone')}</CommandEmpty>
+          {views.length > 0 && <CommandGroup heading={t('installed')}>
+            {views.map(({ tool: { app, connected } }) => item(`open ${app}`, <Logo app={app} size={24} />, t('openTool', { name: nameOf(app) }), namesOf(app), () => opener.open(app), { app, disabled: !connected || opener.opening.has(app) }))}
+            {views.map(({ tool: { app } }) => item(`manage ${app}`, <Settings2 className={small} aria-hidden />, t('manageTool', { name: nameOf(app) }), namesOf(app), () => manage(app), { app }))}
+          </CommandGroup>}
+          {rest.length > 0 && <CommandGroup heading={t(views.length ? 'more' : 'allTools')}>
+            {rest.map(({ app, open, page }) => item(`site ${app}`, <Logo app={app} size={24} />, t(open ? 'openTool' : 'siteOf', { name: nameOf(app) }), namesOf(app), () => site(open ?? page), { app }))}
+          </CommandGroup>}
+          <CommandGroup heading={t('pages')}>
+            {item('page tools', <LayoutGrid className={small} aria-hidden />, t('tools'), ['工具 tools'], () => go('tools'))}
+            {item('page shared', <HardDrive className={small} aria-hidden />, t('shared'), ['共用内容 shared content'], () => go('shared'))}
+            {item('page tasks', <ListChecks className={small} aria-hidden />, t('tasks'), ['任务 tasks'], () => go('tasks'))}
+            {item('page settings', <Gear className={small} aria-hidden />, t('settings'), ['设置 settings'], settings)}
+            {item('page site', <ArrowUpRight className={small} aria-hidden />, t('website'), ['官网 website'], () => site(''))}
+          </CommandGroup>
+          <CommandGroup heading={t('theme')}>
+            {([['system', SunMoon], ['light', Sun], ['dark', Moon], ['slassgear', Warehouse]] as const).map(([theme, Icon]) =>
+              item(`look ${theme}`, <Icon className={small} aria-hidden />, t(`theme.${theme}`), [`外观 主题 appearance theme ${theme}`], () => setTheme(theme)))}
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </DialogContent>
+  </Dialog>;
+}

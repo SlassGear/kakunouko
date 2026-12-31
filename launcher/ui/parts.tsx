@@ -1,26 +1,38 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import type { Problem } from '@slassgear/libkakunouko-react';
+import emblem from '../branding/emblem.svg';
+import { machineOf } from './art';
 import type { Locale } from './host';
+import { unitOf } from './names';
+import { UnitLogo } from './slassgear-vi';
 import { explain, type T } from './text';
 
-const look = {
-  primary: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/85',
-  plain: 'border-border bg-background hover:bg-muted',
-  quiet: 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-};
+export interface Shared { locale: Locale; t: T }
 
-/** The same button as on the kit's page. */
-export function Button({ kind = 'plain', className = '', ...props }: ComponentProps<'button'> & { kind?: keyof typeof look }) {
-  return <button type="button" {...props} className={`inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 ${look[kind]} ${className}`} />;
+/** Whether the third look is on. */
+export const Hangar = createContext(false);
+export const useHangar = () => useContext(Hangar);
+
+/** Sets the signal colour of a tool for everything inside. */
+export const colourOf = (app: string) => ({ '--unit': unitOf(app)?.c ?? '#94a3b8' }) as Record<string, string>;
+
+export function Logo({ app, size }: { app: string; size: number }) {
+  const unit = unitOf(app);
+  return unit ? <UnitLogo id={unit.id} size={size} still /> : <img src={emblem} width={size} height={size} alt="" className="shrink-0" />;
 }
 
+/** The machine of a tool, or the emblem for a tool that is not in our list. */
+export function Machine({ app, className = '' }: { app: string; className?: string }) {
+  return <img src={machineOf(app) ?? emblem} alt="" draggable={false} className={`pointer-events-none object-contain ${className}`} />;
+}
+
+export const Code = ({ app }: { app: string }) => { const unit = unitOf(app); return unit && <span className="shrink-0 font-mono text-xs text-muted-foreground">SG-{unit.id}</span>; };
+
 export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
-  return <section aria-label={title} className="grid gap-x-8 gap-y-3 border-t border-border py-6 md:grid-cols-[11rem_minmax(0,1fr)]">
-    <div>
-      <h2 className="text-sm font-medium">{title}</h2>
-      {note && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{note}</p>}
-    </div>
-    <div className="min-w-0 space-y-4 text-sm">{children}</div>
+  return <section aria-label={title} className="pb-7">
+    <h2 className="text-sm font-semibold">{title}</h2>
+    {note && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{note}</p>}
+    <div className="mt-2.5 space-y-4 rounded-xl border border-border bg-card p-4 text-sm">{children}</div>
   </section>;
 }
 
@@ -34,20 +46,3 @@ export function Trouble({ problem, locale, children }: { problem: Problem; local
     {children && <div className="flex flex-wrap gap-2">{children}</div>}
   </div>;
 }
-
-export function Bar({ part }: { part: number | null }) {
-  return <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={part === null ? undefined : Math.floor(part * 100)}
-    className="h-1.5 overflow-hidden rounded-full bg-muted">
-    <div className={`h-full rounded-full bg-primary ${part === null ? 'w-1/4 motion-safe:animate-pulse' : 'transition-[width] duration-300'}`}
-      style={part === null ? undefined : { width: `${part * 100}%` }} />
-  </div>;
-}
-
-export function Empty({ title, note }: { title: string; note: string }) {
-  return <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
-    <p className="font-medium">{title}</p>
-    <p className="mt-1 text-sm text-muted-foreground">{note}</p>
-  </div>;
-}
-
-export interface Shared { locale: Locale; t: T }

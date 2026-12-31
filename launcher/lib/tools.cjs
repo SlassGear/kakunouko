@@ -125,11 +125,17 @@ async function lockOf(tool, cache, { extract = true } = {}) {
   return kept;
 }
 
-/** The features that this platform has. kakunouko itself checks the file strictly. */
+/**
+ * The features that this platform has. kakunouko itself checks the file strictly.
+ * Tape Deck also has one feature per file, named `…-only`, for its own page. Here they would only repeat others.
+ */
 function featuresOf(lockFile, platform = process.platform === 'win32' ? 'windows-x64' : 'linux-x64') {
   const { components = [], features = [] } = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
   const here = new Set(components.filter(c => c.platform === platform || c.platform === 'any').map(c => c.id));
-  return features.filter(f => f.components.every(id => here.has(id))).map(({ id, title }) => ({ id, title }));
+  const usable = features.filter(f => f.components.every(id => here.has(id)));
+  const whole = usable.filter(f => !f.id.endsWith('-only'));
+  const repeated = f => f.id.endsWith('-only') && f.components.every(id => whole.some(other => other.components.includes(id)));
+  return usable.filter(f => !repeated(f)).map(({ id, title }) => ({ id, title }));
 }
 
 /** Rows are quoted. Without one there is a sentence in the system's language; names may be garbled. */

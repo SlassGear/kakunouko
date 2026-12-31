@@ -61,6 +61,14 @@ test('only features of this platform', t => {
   assert.deepEqual(tools.featuresOf(file, 'windows-x64'), ['both', 'win'].map(id => ({ id, title: undefined })));
 });
 
+test('features for a single file are left out when another feature has it', t => {
+  const file = write(path.join(folder(t), 'lock.json'), JSON.stringify({
+    components: ['a', 'b', 'c'].map(id => ({ id, platform: 'any' })),
+    features: [{ id: 'model', components: ['a', 'b'] }, { id: 'a-only', components: ['a'] }, { id: 'c-only', components: ['c'] }, { id: 'a', components: ['a'] }],
+  }));
+  assert.deepEqual(tools.featuresOf(file).map(f => f.id), ['model', 'c-only', 'a']);
+});
+
 test('another tool does not see our own AppImage', () => {
   const env = { APPIMAGE: '/a/K.AppImage', APPDIR: '/tmp/.mount_K', ARGV0: 'K', OWD: '/a', HOME: '/home/x',
     PATH: '/tmp/.mount_K/usr/bin:/usr/bin', LD_LIBRARY_PATH: '/tmp/.mount_K/usr/lib:', URL: 'http://localhost:1' };
