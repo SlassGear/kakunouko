@@ -78,7 +78,7 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
   return <div className="flex h-full flex-col" style={colourOf(chosen)}>
     <div role="tabpanel" id="hangar-tool" aria-label={nameOf(chosen)} className="relative flex min-h-0 flex-1 items-center px-10 max-[900px]:px-6">
       <div className="relative z-10 max-w-[31rem] max-[900px]:max-w-[21rem]">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">{entry && <Badge variant="secondary">{t(entry.kind)}</Badge>}<Code app={chosen} />{view && <Status view={view} t={t} className="flex flex-wrap gap-x-3 rounded-full bg-black/65 px-2.5 py-0.5 [&_.text-muted-foreground]:text-foreground" />}</div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">{entry && <Badge variant="secondary">{t(entry.kind)}</Badge>}{entry?.paused && <Badge variant="secondary">{t('paused')}</Badge>}<Code app={chosen} />{view && <Status view={view} t={t} className="flex flex-wrap gap-x-3 rounded-full bg-black/65 px-2.5 py-0.5 [&_.text-muted-foreground]:text-foreground" />}</div>
         <h1 className="mt-3 mb-3 text-[3.25rem] leading-[1.04] font-semibold tracking-[-0.035em] text-balance max-[900px]:mt-2 max-[900px]:mb-2 max-[900px]:text-4xl">{nameOf(chosen)}</h1>
         <p className="max-w-[26rem] text-[0.9375rem] leading-relaxed text-muted-foreground max-[900px]:text-sm">{entry ? entry.about[locale] : roleOf(chosen, locale)}</p>
         <div className="mt-6 flex flex-wrap items-center gap-2.5 max-[900px]:mt-4">
@@ -88,9 +88,11 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
           </> : entry && <>
             {entry.open && <Button variant="default" size="lg" onClick={() => site(entry.open!)}>{t('openWeb')}<ArrowUpRight aria-hidden /></Button>}
             <Button variant={entry.open ? 'secondary' : 'default'} size="lg" onClick={() => site(entry.page)}>{t('site')}<ArrowUpRight aria-hidden /></Button>
+            {entry.offline && <Button variant="secondary" size="lg" onClick={() => site(entry.offline!)}>{t('offline')}<ArrowUpRight aria-hidden /></Button>}
           </>}
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : !views.length && t('noneNote')}</p>
+        <p className="mt-3 max-w-[26rem] text-xs text-pretty text-muted-foreground">{view ? [t('version', { version: view.tool.version }), lastOpened(view.tool, locale, t)].filter(Boolean).join(' · ') : entry?.paused ? t('pausedNote') : !views.length && t('noneNote')}</p>
+        {!view && entry?.offline && <p className="mt-1.5 max-w-[26rem] text-xs text-pretty text-muted-foreground">{t('offlineNote')}</p>}
       </div>
       <Machine key={chosen} app={chosen} className={`absolute drop-shadow-[0_26px_30px_#000a] motion-safe:animate-in motion-safe:duration-300 motion-safe:fade-in motion-safe:zoom-in-95 ${
         !entry ? 'right-24 size-56 opacity-60' : isWide(chosen) ? 'right-8 bottom-[14%] w-[45%]' : 'right-14 bottom-0 h-[min(27rem,94%)] max-[900px]:right-4'}`} />

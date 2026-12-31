@@ -5,6 +5,7 @@
       "app": "rift-frame",
       "kind": "desktop",
       "page": "tools/h3-character-studio/",
+      "offline": "downloads/#h3-offline-win",
       "about": {
         "zh-CN": "在无限画布上设计角色，生成八向行走、待机和短舞蹈，导出透明序列帧和图集。",
         "en": "Design characters on an infinite canvas, generate 8-direction walks, idles and short dances, and export transparent sprites and atlases."
@@ -45,6 +46,7 @@
       "app": "tape-deck",
       "kind": "desktop",
       "page": "tools/ace-music-studio/",
+      "offline": "downloads/#ace-offline-win",
       "about": {
         "zh-CN": "在本机生成 48 kHz 立体声的游戏配乐、人声歌曲和音效。",
         "en": "Compose 48 kHz stereo game music, vocal tracks and sound effects on your own computer."
@@ -77,6 +79,7 @@
       "app": "shot-rail",
       "kind": "desktop",
       "page": "tools/shot-rail/",
+      "paused": true,
       "about": {
         "zh-CN": "在一条时间轴上重生成视频、控制骨骼、去水印和超分。",
         "en": "Regenerate video, control poses, remove watermarks and upscale, all on one timeline."
@@ -109,6 +112,7 @@
       "app": "silent-cartographer",
       "kind": "desktop",
       "page": "tools/silent-cartographer/",
+      "paused": true,
       "about": {
         "zh-CN": "用本地图像模型出概念图、角色四视图、局部重绘、像素精灵和 4K 超分。",
         "en": "Concept art, 4-view sheets, inpainting, pixel sprites and 4K upscaling with local image models."

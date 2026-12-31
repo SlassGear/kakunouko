@@ -7,7 +7,7 @@ SlassGear 桌面工具共用的下载、组件和更新。
 - `kakunouko`：命令行程序，随各工具分发。
 - `libkakunouko`：供工具集成的核心和 Python、Electron、React 客户端。工具只需要它，不需要启动器。
 - `kakunouko-release`：维护者用，生成密钥、签更新记录。
-- 格纳库：管理本机所有 SG 工具的启动器，**开发中，还没有发布**，见[启动器](#启动器开发中)。
+- 格纳库：管理本机所有 SG 工具的启动器，预览版，见[启动器](#启动器预览版)。
 
 ```
 go build ./cmd/kakunouko
@@ -131,15 +131,17 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 保留上一版的安装包，以及上一版还需要的组件。退回就是重新安装旧版，它自带的清单会找到原来的组件。
 
-## 启动器（开发中）
+## 启动器（预览版）
 
-`launcher/` 是格纳库的桌面启动器，还没有可下载的版本，也不在本仓库的 Release 里。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。
+`launcher/` 是格纳库的桌面启动器，在[官网](https://slassgear.com/downloads/#kakunouko)下载。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。安装包没有签名，也不会自动更新。
 
-- 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。工具至少要自己打开过一次。
+- 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。工具要集成了 libkakunouko，并且自己打开过一次。
 - 列出其他 SG 工具，管理共用的模型、存放位置和磁盘占用；安装、修复、更新和搬移都在一个任务列表里依次进行。
 - 修复一个工具的内容前要先关闭它。功能的名称取自工具自己的组件清单，没有时取自 `launcher/catalog.json`。
 - 外观可选跟随系统（默认）、浅色、深色和 SlassGear；最后一种换成机库版面，只有深色。
-- Ctrl K 搜索工具、页面和外观。
+- Rift Frame 和 Tape Deck 有「网盘离线包」按钮，打开官网下载页中对应的一行；网盘地址只写在官网。位置在 `launcher/catalog.json` 的 `offline`，官网改行的 id 时要一起改。
+- `launcher/catalog.json` 里标了 `paused` 的工具显示「监修中」，不给下载入口；已经安装的照常使用。
+- Ctrl K 搜索工具、离线包、页面和外观。
 - 下载、校验、更新都由 `kakunouko` 和上面的客户端完成，和工具自己做没有区别，两边同时安装同一项也只下载一次。
 - 更新地址和公钥写在 `launcher/releases.json`：`{"<工具>": {"releaseUrls": [], "downloadBases": [], "keys": {}}}`，启动器自己用 `kakunouko-launcher`。没有写的不检查更新，只给出官网链接；现在是空的。
 
@@ -148,6 +150,8 @@ cd launcher
 npm ci && npm run kit && npm run build
 npm start
 ```
+
+发布：改 `launcher/package.json` 的版本和 `launcher/RELEASE.md`，合并后推送 `launcher-v<版本>` 标签。测试通过后安装包作为预发布上传，kit 的版本仍是 Latest。
 
 ## 许可
 

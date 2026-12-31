@@ -41,7 +41,7 @@ export function SettingsDialog({ info, problem, t, onChange, onClose }: { info: 
           <option value="zh-CN">简体中文</option><option value="en">English</option>
         </select>
       </label>
-      <UpdatePart app={info.own} version={info.version} page="" note={t('noOwnUpdates')} locale={info.locale} t={t} />
+      <UpdatePart app={info.own} version={info.version} page="downloads/#kakunouko" note={t('noOwnUpdates')} locale={info.locale} t={t} />
       <p className="text-xs leading-relaxed text-muted-foreground">{t('aboutNote')}</p>
     </DialogContent>
   </Dialog>;

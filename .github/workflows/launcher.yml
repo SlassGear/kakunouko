@@ -1,10 +1,12 @@
-# The launcher is in development: built and tested here, never uploaded. It is not part of ci.yml,
-# which the release of the kit runs.
+# The launcher. It has its own versions: a launcher-v* tag publishes what was tested here as a
+# prerelease, so the newest release of the kit stays the latest one. It is not part of ci.yml, which
+# the release of the kit runs.
 name: Launcher
 
 on:
   push:
     branches: [main]
+    tags: ["launcher-v*"]
   pull_request:
 
 permissions:
@@ -35,6 +37,9 @@ jobs:
           cache-dependency-path: |
             launcher/package-lock.json
             libkakunouko/electron/package-lock.json
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: '[ "$GITHUB_REF_NAME" = "launcher-v$(node -p "require(\"./package.json\").version")" ]'
       - run: npm ci
       - run: npm run kit
       - run: npm run build
@@ -52,3 +57,35 @@ jobs:
           name: screenshots-${{ runner.os }}
           path: launcher/test-screenshots
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: package-${{ runner.os }}
+          path: launcher/release/Kakunouko-Launcher-*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: launcher
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: package
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd package
+          rm -f ./*.blockmap
+          version="${GITHUB_REF_NAME#launcher-v}"
+          for end in win-x64.exe linux-x86_64.AppImage linux-x64.tar.gz; do test -s "Kakunouko-Launcher-$version-$end"; done
+          sha256sum Kakunouko-Launcher-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "Kakunouko launcher $version" --notes-file ../launcher/RELEASE.md -- *

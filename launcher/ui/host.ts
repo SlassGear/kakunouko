@@ -44,7 +44,8 @@ export async function ask<T>(answer: Answer<T>): Promise<T> {
   return result as T;
 }
 
-export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; open?: string; about: Text; features?: Record<string, Text> }
+/** `offline` is the row with the network drives on the download page. A `paused` tool has no downloads for now. */
+export interface Entry { unit: UnitId; app: string; kind: 'desktop' | 'local' | 'web'; page: string; open?: string; offline?: string; paused?: boolean; about: Text; features?: Record<string, Text> }
 export const entries = catalog.tools as Entry[];
 export const entryOf = (app: string) => entries.find(e => e.app === app);
 const common = catalog.features as Record<string, Text>;
