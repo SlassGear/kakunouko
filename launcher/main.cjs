@@ -207,8 +207,9 @@ function serve() {
 
   handle('call', async (id, name, method, params) => {
     const stop = new AbortController();
-    const lists = ['usage', 'clean'].includes(method) ? await listsInReach(tools, locks()) : undefined;
-    const run = (signal, report, more = { locks: lists }) => sessions.call(name, method, { ...params, ...more }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
+    // Read when the work begins: a tool may have been installed while this waited for its turn.
+    const lists = async () => (['usage', 'clean'].includes(method) ? { locks: await listsInReach(tools, locks()) } : {});
+    const run = async (signal, report, more) => sessions.call(name, method, { ...params, ...(more ?? await lists()) }, { signal, progress: p => { report?.(p); send('progress', id, p); } });
     try {
       if (LOOKS.includes(method)) {
         calls.set(id, () => stop.abort());

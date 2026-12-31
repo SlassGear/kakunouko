@@ -5,6 +5,8 @@
       "app": "rift-frame",
       "kind": "desktop",
       "program": "Rift Frame",
+      "lock": "resources/studio/source/rift_frame/data/components.json",
+      "lockSince": "0.15.0",
       "page": "tools/h3-character-studio/",
       "offline": "downloads/#h3-offline-win",
       "about": {

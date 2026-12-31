@@ -191,7 +191,7 @@ test('nothing is repaired below a tool that is open', async () => {
 });
 
 /** Puts two versions of an installer on the server, and a record that names them at these folders of it. */
-function release(app, folders = ['']) {
+function release(app, folders = [''], old) {
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
   const files = version => {
     const name = `Tool-${version}${windows ? '.exe' : '.AppImage'}`;
@@ -200,8 +200,8 @@ function release(app, folders = ['']) {
     all[target].urls = folders.map(folder => it.site + folder + name);
     return all;
   };
-  writeFileSync(it.at('site', `${app}.json`), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version: '1.1.0',
-    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files('1.1.0'), notices: [], previous: { version: '1.0.0', files: files('1.0.0') } }));
+  writeFileSync(it.at('site', `${app}.json`), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version: old ?? '1.1.0',
+    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files('1.1.0'), notices: [], ...(!old && { previous: { version: '1.0.0', files: files('1.0.0') } }) }));
   return [`${it.site}${app}.json`];
 }
 
@@ -291,7 +291,7 @@ for (const theme of ['light', 'slassgear']) test(`install a tool that is not the
 });
 
 test('a tool is not installed from a wrong file, nor over something that is there', async () => {
-  it.setReleases({ 'tape-deck': release('tape-deck', ['changed/']), 'rift-frame': release('rift-frame') });
+  it.setReleases({ 'tape-deck': release('tape-deck', ['changed/']), 'rift-frame': release('rift-frame', [''], '0.14.1') });
   const folder = it.at('my tools'), taken = placed(folder, 'Rift Frame');
   mkdirSync(path.dirname(taken), { recursive: true });
   writeFileSync(taken, 'mine');
@@ -306,7 +306,7 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   expect(existsSync(placed(folder, 'Tape Deck'))).toBe(false);
   await button('返回').click();
   await button('安装', row('Rift Frame')).click();
-  await expect(region('安装')).toContainText('版本 1.1.0');
+  await expect(region('安装')).toContainText('版本 0.14.1');
   const asked = it.requests.length;
   await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
   await expect(region('安装').getByRole('alert')).toContainText('已经存在，没有改动它');
@@ -316,7 +316,7 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   await button('更改').click();
   await expect(region('安装').getByRole('alert')).toHaveCount(0); // That was about the old place.
   await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
-  await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // This one has no list for the launcher.
+  await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // Before 0.15.0 it has no list for the launcher.
   expect(existsSync(placed(it.at('other'), 'Rift Frame'))).toBe(true);
   await expect(run.page.getByTestId('task-strip')).toHaveCount(0); // Or leaving asks first.
 });
