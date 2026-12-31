@@ -1,5 +1,5 @@
 // Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, installs a tool
-// and updates itself to the one in release/. With --live it takes what the website offers, then updates an older
+// and updates itself to the one in release/. With --live it is the last released launcher that takes what the website offers, and then updates an older
 // Tape Deck, and installs and uninstalls Rift Frame. On Windows this installs into the current user's account, so it is for CI.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,6 +14,7 @@ import { _electron as electron, expect } from '@playwright/test';
 
 const OWN = 'kakunouko-launcher', OLD = '0.0.1';
 const TAPE_DECK = ['v0.4.0-preview.1', 'Tape-Deck-0.4.0-preview.1-']; // The first one that a launcher can manage.
+const PREVIOUS = ['launcher-v0.1.1', 'Kakunouko-Launcher-0.1.1-']; // What users have when the next one goes online.
 const live = process.argv.includes('--live'), windows = process.platform === 'win32';
 const here = path.dirname(import.meta.dirname), target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
 const suffix = windows ? '.exe' : '.AppImage', shots = path.join(here, 'test-screenshots');
@@ -82,6 +83,14 @@ function install(installer, name, program) {
   cpSync(installer, file);
   chmodSync(file, 0o755);
   return file;
+}
+
+/** An installer that was released: `[tag, start of its name]`. */
+async function released(repo, [tag, start]) {
+  const name = start + (windows ? 'win-x64.exe' : 'linux-x86_64.AppImage'), answer = await fetch(`https://github.com/SlassGear/${repo}/releases/download/${tag}/${name}`);
+  expect(answer.ok).toBe(true);
+  await pipeline(Readable.fromWeb(answer.body), createWriteStream(at(name)));
+  return at(name);
 }
 
 /** The processes that this test started, also those that an update started, by their program. */
@@ -224,8 +233,8 @@ try {
     cpSync(tool, at('site', path.basename(tool)));
     record('tool.json', 'tape-deck', path.basename(tool), '9.0.0');
   }
-  const launcher = install(build('old', OLD), 'My Launcher', `${OWN}.exe`);
-  say(`installed ${OLD}`);
+  const launcher = install(live ? await released('kakunouko', PREVIOUS) : build('old', OLD), 'My Launcher', `${OWN}.exe`);
+  say(`installed ${live ? PREVIOUS[0] : OLD}`);
   if (!live) {
     const first = await open(launcher), userData = await first.app.evaluate(({ app }) => app.getPath('userData'));
     const program = await installFrom(first, 'Tape Deck', at('我的 tools'));
@@ -273,11 +282,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 1000));
 
   if (live) {
-    const [tag, start] = TAPE_DECK, name = start + (windows ? 'win-x64.exe' : 'linux-x86_64.AppImage');
-    const answer = await fetch(`https://github.com/SlassGear/tape-deck/releases/download/${tag}/${name}`);
-    expect(answer.ok).toBe(true);
-    await pipeline(Readable.fromWeb(answer.body), createWriteStream(at(name)));
-    const program = install(at(name), 'My Tape Deck', 'Tape Deck.exe'), entry = at('shared/apps/tape-deck.json');
+    const program = install(await released('tape-deck', TAPE_DECK), 'My Tape Deck', 'Tape Deck.exe'), entry = at('shared/apps/tape-deck.json');
     const first = await launch(program);
     // It names itself when somebody turns to its models, as the environment page does.
     await until('Tape Deck answers', () => first.page.evaluate(() => window.aceStudio.kit(1, 'status', {}).then(() => true, () => false)));
