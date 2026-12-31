@@ -23,7 +23,8 @@ for (const version of ['1.0.0', '1.1.0']) {
 }
 const text = { 'zh-CN': '测试', en: 'test' };
 
-const requests = [], endless = [];
+const requests = [], sending = new Set();
+let left;
 const server = createServer((request, response) => {
   const file = at('site', path.basename(request.url));
   if (request.url.startsWith('/silent/')) return;
@@ -31,16 +32,18 @@ const server = createServer((request, response) => {
     setTimeout(() => response.end(Buffer.alloc(statSync(file).size)), 1500);
     return;
   }
-  if (request.url.startsWith('/endless/')) {
+  if (/^\/(endless|error)\//.test(request.url)) {
+    sending.add(request.url);
+    if (request.url.startsWith('/error/')) response.writeHead(500);
     const more = setInterval(() => response.write(Buffer.alloc(1000)), 20);
-    request.socket.once('close', () => { clearInterval(more); endless.push('closed'); });
+    request.socket.once('close', () => { clearInterval(more); sending.delete(request.url); });
     return;
   }
   if (request.url.startsWith('/slow/')) { // Longer than the wait for silence, and without a length.
     const data = readFileSync(file), size = Math.ceil(data.length / 5);
     response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' }); // Or Chromium waits for 1 KB to guess the type.
     let i = 0;
-    const next = setInterval(() => (i < 5 ? response.write(data.subarray(i * size, ++i * size)) : (clearInterval(next), response.end())), 300);
+    const next = setInterval(() => (i < 5 ? response.write(data.subarray(i * size, ++i * size)) : (clearInterval(next), left = [...sending], response.end())), 300);
     return;
   }
   if (request.url.startsWith('/changed/')) return response.end(readFileSync(file).reverse()); // The size is right.
@@ -56,7 +59,7 @@ const record = (name, folders) => {
     published_at: '2026-01-01T00:00:00Z', notes: text, files: at1('1.1.0'), notices: [], previous: { version: '1.0.0', files: at1('1.0.0') } }));
 };
 record('changed.json', ['changed/']);
-record('slow.json', ['late/', 'endless/', 'slow/']);
+record('slow.json', ['late/', 'endless/', 'error/', 'slow/']);
 record('latest.json', ['silent/', 'changed/', '']); // Only the last one sends what the record says.
 writeFileSync(at('test.json'), JSON.stringify({ log: at('log.txt'), program: at('kakunouko' + exe), lock: path.join(root, 'examples/rift-frame.components.json'),
   site, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
@@ -76,11 +79,11 @@ checking
 available
 failed update.failed
 No update is ready
--- one answers too late, one does not stop, the last one is slow
+-- one answers too late, one does not stop, one fails and goes on, the last one is slow
 checking
 available
 ready
-kept tool 1.1.0
+kept tool 1.1.0, 0 files left open
 -- update and go back
 checking
 available
@@ -153,5 +156,5 @@ available
 `);
 assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again, and after a change the copy that was checked');
 assert.ok(!existsSync(at('home/apps')) || readdirSync(at('home/apps')).length === 0, 'a visitor does not register');
-assert.ok(endless.length > 0, 'a download that is given up ends');
+assert.deepEqual(left, [], 'a download that is given up ends before the next one does');
 rmSync(temp, { recursive: true, force: true });

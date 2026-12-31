@@ -43,6 +43,7 @@ class Tasks extends EventEmitter {
     task.stopping = true;
     task.stop.abort();
     this.emit('change');
+    this.emit('cancel', task);
   }
 
   active(app) {

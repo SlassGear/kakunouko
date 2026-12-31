@@ -46,22 +46,27 @@ class Fetcher extends BaseUpdater {
 }
 
 /**
- * electron-updater forgets about a request on cancel but does not end it, and says nothing of
- * data without a Content-Length. `heard` runs for all that arrives; the answer ends the requests.
+ * electron-updater forgets about a request on cancel but does not end it or close its file, and
+ * says nothing of data without a Content-Length. `heard` runs for all that arrives; the answer ends both.
  */
 function watchRequests(updater, size, heard, tooMuch) {
-  const { httpExecutor } = updater, requests = [], create = httpExecutor.createRequest;
+  const { httpExecutor } = updater, requests = [], outputs = [], create = httpExecutor.createRequest;
   httpExecutor.createRequest = (options, callback) => {
     let bytes = 0;
     const request = create.call(httpExecutor, options, response => {
       heard();
+      const pipe = response.pipe;
+      response.pipe = (to, ...rest) => { outputs.push([response, to]); return pipe.call(response, to, ...rest); };
       callback(response); // Connects the file first, so that it misses nothing.
       response.on('data', block => { heard(); if ((bytes += block.length) > size) tooMuch(); });
     });
     requests.push(request);
     return request;
   };
-  return () => { for (const request of requests) request.abort(); };
+  return () => {
+    for (const request of requests) request.abort();
+    for (const [response, to] of outputs) { response.unpipe(to); to.end(); } // The hash is wrong then, which closes the file.
+  };
 }
 
 async function sha512(file) {
@@ -188,6 +193,7 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
       } catch (error) {
         if (!attempt.cancelled) last = error;
       } finally {
+        attempt.cancel(); // An address that failed may still be sending.
         clearTimeout(timer);
         attempt.dispose();
       }

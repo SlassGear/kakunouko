@@ -292,7 +292,10 @@ test('updates of the launcher and of a tool are told apart, wait their turn once
   const part = region('应用更新');
   await part.getByRole('button', { name: /^下载更新/ }).click();
   await expect(part).toContainText('排队中，其他任务完成后下载 1.1.0');
-  await button('取消', part).click();
+  await tab('任务').click();
+  await button('取消', run.page.getByRole('listitem').filter({ hasText: 'Tape Deck' })).click();
+  await tab('工具').click();
+  await button('管理', row('Tape Deck')).click();
   await part.getByRole('button', { name: /^下载更新/ }).click();
   await expect(part).toContainText('排队中');
   await run.shot('update-queued');

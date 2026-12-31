@@ -46,6 +46,7 @@ async function install(tool, file, sha512) {
 class Updates {
   constructor({ createUpdater, tasks, call, hold, find, releases, changed, after, own }) {
     Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, after, own });
+    tasks.on('cancel', task => this.changed(task.app)); // One that waits is not in the list of its tool any more.
     this.all = new Map();
     this.queued = new Map(); // The version that waits for its turn in the list of tasks.
     this.versions = new Map(); // What was installed here, until the tool says so itself.
@@ -139,7 +140,6 @@ class Updates {
   cancel(app) {
     const mine = this.tasks.active(app).filter(t => ['update', 'install-update'].includes(t.name));
     for (const task of mine) this.tasks.cancel(task.id);
-    this.changed(app);
   }
 
   /** Waits until the tool is closed; that must not hold up the queue. */

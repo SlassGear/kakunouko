@@ -265,9 +265,15 @@ test('updates', async t => {
   await button('Go back to 0.9.0').click();
   await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'not JSON' } });
   await section.getByText('is not valid and was not used').waitFor();
+  // Asked for in the window, so the answer stays there; found out on its own, it does not.
+  await it.show({ state: { state: 'failed', key: 'update.failed', detail: 'x', version: '1.1.0' } });
+  const told = page.getByRole('status').filter({ hasText: 'did not finish' });
+  await button('Try again', told).click();
+  await it.show({ state: { state: 'failed', key: 'release.unreachable', detail: 'x', check: true } });
+  await page.getByRole('status').filter({ hasText: 'Could not check for updates' }).waitFor();
   await it.show({ state: { state: 'queued', version: '1.1.0' } });
   await button('Cancel', section).click();
-  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack', 'cancel']);
+  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack', 'check', 'cancel']);
   assert.deepEqual(it.errors, []);
 });
 
