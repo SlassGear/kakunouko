@@ -104,7 +104,7 @@ func (s *Store) CheckRelease(ctx context.Context, o ReleaseOptions) (*ReleaseInf
 	if invalid {
 		return nil, fault.New("release.invalid", nil, "%s", strings.Join(details, "; "))
 	}
-	return nil, fault.New("network.allFailed", map[string]any{"sources": details}, "%s", strings.Join(details, "; "))
+	return nil, fault.New("release.unreachable", map[string]any{"sources": details}, "%s", strings.Join(details, "; "))
 }
 
 // releaseURLs lists where an installer can come from. Those on GitHub go through the

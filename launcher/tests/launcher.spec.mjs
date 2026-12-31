@@ -266,6 +266,46 @@ test('an installer that is not what the record says is not installed', async () 
   expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
 });
 
+test('updates of the launcher and of a tool are told apart, wait their turn once, and a failure stays in sight', async () => {
+  it.addTool('rift-frame', both);
+  it.addTool('tape-deck', both);
+  const target = process.platform === 'win32' ? 'windows-x64-nsis' : 'linux-x64-appimage';
+  it.setReleases({ 'rift-frame': release('rift-frame'), 'tape-deck': release('tape-deck', ['changed/']), 'kakunouko-launcher': release('kakunouko-launcher', ['changed/']) });
+  // The launcher in a test is not an installed one, so its own part only offers the page. The record of the tool carries a notice.
+  const record = JSON.parse(readFileSync(it.at('site/rift-frame.json')));
+  record.notices = [{ id: 'n', level: 'warning', until: '2099-01-01T00:00:00Z', text: { 'zh-CN': '旧版模型要重新下载', en: 'Download the old models again' } }];
+  writeFileSync(it.at('site/big.bin'), Buffer.alloc(8 << 20));
+  const big = JSON.parse(execFileSync(bin('kakunouko-release'), ['installers', `${target}=${it.at('site/big.bin')}`], { encoding: 'utf8' }));
+  big[target].urls = [it.site + 'big.bin'];
+  record.files = big;
+  writeFileSync(it.at('site/rift-frame.json'), JSON.stringify(record));
+  run = await it.start();
+  await expect(run.page.getByRole('main').getByText('格纳库 有新版本 1.1.0')).toBeVisible();
+  await button('管理', row('Rift Frame')).click();
+  await expect(region('应用更新')).toContainText('旧版模型要重新下载');
+  it.slow = true;
+  await region('应用更新').getByRole('button', { name: /^下载更新/ }).click();
+  await expect(region('应用更新')).toContainText('正在下载 1.1.0');
+  await button('返回').click();
+  await expect(row('Rift Frame')).toContainText('可更新到 1.1.0');
+  await button('管理', row('Tape Deck')).click();
+  const part = region('应用更新');
+  await part.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(part).toContainText('排队中，其他任务完成后下载 1.1.0');
+  await button('取消', part).click();
+  await part.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(part).toContainText('排队中');
+  await run.shot('update-queued');
+  await tab('任务').click();
+  await expect(run.page.getByRole('list', { name: '任务' }).getByRole('listitem').filter({ hasText: 'Tape Deck' }).filter({ hasText: '排队中' })).toHaveCount(1);
+  await button('取消', run.page.getByRole('listitem').filter({ hasText: 'Rift Frame' })).click();
+  it.slow = false;
+  await tab('工具').click();
+  await button('管理', row('Tape Deck')).click();
+  await expect(part).toContainText('更新没有完成');
+  await expect(button('重试', part)).toBeVisible();
+});
+
 test('a broken record is no update, and a tool under review is not asked about', async () => {
   it.addTool('rift-frame', both);
   it.addTool('shot-rail', both);

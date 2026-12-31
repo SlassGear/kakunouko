@@ -47,6 +47,7 @@ class Updates {
   constructor({ createUpdater, tasks, call, hold, find, releases, changed, after, own }) {
     Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, after, own });
     this.all = new Map();
+    this.queued = new Map(); // The version that waits for its turn in the list of tasks.
     this.versions = new Map(); // What was installed here, until the tool says so itself.
   }
 
@@ -96,7 +97,8 @@ class Updates {
 
   async get(app) {
     const updater = this.#get(app);
-    return { active: this.active(app), state: updater.state, notices: updater.notices, previous: await updater.previous().catch(() => null) };
+    const previous = await updater.previous().catch(() => null), version = this.queued.get(app);
+    return { active: this.active(app), state: version !== undefined && this.#fetching(app)?.state === 'queued' ? { state: 'queued', version } : updater.state, notices: updater.notices, previous };
   }
 
   /** Quiet: a failed check is only shown on the page of the tool. */
@@ -104,29 +106,40 @@ class Updates {
     return this.active(app) ? this.#get(app).check({ maxAgeSeconds }) : undefined;
   }
 
-  #fetch(app, start) {
+  #fetching(app) { return this.tasks.active(app).find(t => t.name === 'update' && !t.stopping); }
+
+  async #fetch(app, version, start) {
     const updater = this.#get(app);
-    return this.tasks.run({ app, name: 'update' }, async (signal, progress) => {
+    if (this.#fetching(app)) return undefined; // A second click.
+    this.queued.set(app, version);
+    const done = this.tasks.run({ app, name: 'update' }, async (signal, progress) => {
+      this.changed(app);
       signal.addEventListener('abort', () => updater.cancel(), { once: true });
       const stop = updater.onChange(s => s.state === 'downloading' &&
         progress({ stage: 'download', bytes_done: s.percent, bytes_total: 100, rate: s.rate, percent: s.percent }));
       try {
         // Nobody may move the folder that the installer goes to.
         const state = await this.hold(app, () => start(updater));
-        if (state.state === 'failed') throw problem(state.key, state.detail);
+        if (state.state === 'failed') throw problem(state.key, state.detail, state.values);
         if (state.state !== 'ready') throw problem('cancelled', 'cancelled');
       } finally {
         stop();
       }
     });
+    this.changed(app);
+    return done.finally(() => this.changed(app));
   }
 
-  download(app) { return this.#fetch(app, updater => updater.download()); }
-  prepareGoBack(app) { return this.#fetch(app, updater => updater.prepareGoBack()); }
+  download(app) { return this.#fetch(app, this.#get(app).state.version ?? '', updater => updater.download()); }
+  async prepareGoBack(app) {
+    const wanted = await this.#get(app).previous();
+    return this.#fetch(app, wanted?.version ?? '', updater => updater.prepareGoBack());
+  }
 
   cancel(app) {
     const mine = this.tasks.active(app).filter(t => ['update', 'install-update'].includes(t.name));
     for (const task of mine) this.tasks.cancel(task.id);
+    this.changed(app);
   }
 
   /** Waits until the tool is closed; that must not hold up the queue. */
@@ -142,8 +155,8 @@ class Updates {
       });
       try {
         await updater.installAndRestart();
-        const { state, key, detail } = updater.state;
-        if (state === 'failed') throw problem(key, detail);
+        const { state, key, detail, values } = updater.state;
+        if (state === 'failed') throw problem(key, detail, values);
         if (state !== 'idle') throw problem('cancelled', 'cancelled'); // Also when the tool was updated in another way.
         this.check(app)?.catch(() => {}); // Says what one can go back to now.
       } finally {

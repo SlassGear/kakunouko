@@ -90,7 +90,7 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
     for (const listener of listeners) listener(state);
     return state;
   };
-  const fail = error => set({ state: 'failed', key: error.key ?? 'update.failed', detail: String(error.message ?? error), version: offer?.version });
+  const fail = (error, check = false) => set({ state: 'failed', key: error.key ?? 'update.failed', detail: String(error.message ?? error), values: error.values, version: offer?.version, check });
   const visible = () => {
     if (!offer) return { state: 'latest' };
     return { state: 'available', version: offer.version, notes: offer.notes, size: offer.file?.size ?? 0, how: offer.file ? 'in-app' : 'download-page' };
@@ -228,7 +228,7 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
         previous = info.previous;
         return set(visible());
       } catch (error) {
-        return fail(error);
+        return fail(error, true);
       }
     },
     async download() {

@@ -27,7 +27,8 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number; rate: number }
   | { state: 'ready' | 'installing'; version: string }
   | { state: 'waiting'; version: string; reason: string }
-  | { state: 'failed'; key: string; detail: string; version?: string };
+  /** `check`: only the look for a new version failed. `values` belong to the key. */
+  | { state: 'failed'; key: string; detail: string; version?: string; values?: Record<string, unknown>; check?: boolean };
 
 export interface UpdaterOptions {
   kit: Kit;

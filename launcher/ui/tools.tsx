@@ -12,7 +12,8 @@ import { useEnvironmentOf, useUpdateInfo, type Opener } from './state';
 export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: string; version: string; page: string; note: string }) {
   const { t, locale } = x;
   const info = useUpdateInfo(app);
-  const updates = updatesOf(app, pageOf(page, locale));
+  // The download page has a part with the id of each tool's page.
+  const updates = updatesOf(app, pageOf(page.replace(/^tools\/(.+)\/$/, 'downloads/#$1'), locale));
   if (!info) return null;
   if (info.active) return <UpdateSection updates={updates} version={version} locale={locale} layout="cards" />;
   const state = info.state.state;

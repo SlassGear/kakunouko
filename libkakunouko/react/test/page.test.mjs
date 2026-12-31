@@ -252,7 +252,7 @@ test('updates', async t => {
   const section = page.getByRole('region', { name: 'App updates' });
   await it.show({ state: { state: 'available', version: '1.1.0', notes: { en: 'Faster', 'zh-CN': '更快' }, size: 300e6, how: 'in-app' }, previous: { version: '0.9.0' },
     notices: [{ id: 'a', level: 'info', until: '', text: { en: 'The mirror is down today.', 'zh-CN': '' } }] });
-  await page.getByText('The mirror is down today.').waitFor();
+  await section.getByText('The mirror is down today.').waitFor();
   await it.shot('7-update-en');
   await button('Download (286 MB)', section).click();
   await it.show({ state: { state: 'downloading', version: '1.1.0', percent: 40, rate: 5e6 } });
@@ -265,7 +265,9 @@ test('updates', async t => {
   await button('Go back to 0.9.0').click();
   await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'not JSON' } });
   await section.getByText('is not valid and was not used').waitFor();
-  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack']);
+  await it.show({ state: { state: 'queued', version: '1.1.0' } });
+  await button('Cancel', section).click();
+  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack', 'cancel']);
   assert.deepEqual(it.errors, []);
 });
 

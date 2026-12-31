@@ -380,10 +380,10 @@ func TestCheckRelease(t *testing.T) {
 	for _, address := range []string{"http://example.com/x", server.URL + "/away"} {
 		o.URLs = []string{address}
 		_, err = s.CheckRelease(ctx, o)
-		key(t, err, "network.allFailed")
+		key(t, err, "release.unreachable")
 	}
 	server.Close()
 	o.URLs = []string{server.URL}
 	_, err = s.CheckRelease(ctx, o)
-	key(t, err, "network.allFailed")
+	key(t, err, "release.unreachable")
 }
