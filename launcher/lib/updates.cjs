@@ -85,7 +85,12 @@ class Updates {
           const { version } = updater.state;
           const program = this.places.get(app);
           await this.setUp(app, program, file, sha512);
-          await this.installed(app, { path: program, version });
+          try {
+            await this.installed(app, { path: program, version });
+          } catch (error) { // Nobody would know of it, and it would be in the way of the next try. Windows knows by itself.
+            if (process.platform !== 'win32') await fs.rm(program, { force: true });
+            throw error;
+          }
         },
       } : {
         version: () => this.find(app)?.version ?? '',

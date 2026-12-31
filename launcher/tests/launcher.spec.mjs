@@ -247,6 +247,9 @@ for (const theme of ['light', 'slassgear']) test(`install a tool that is not the
   run = await it.start({ theme });
   await expect(button('安装', await shown('Shot Rail'))).toHaveCount(0); // Under review.
   await expect(button('安装', await shown('Rift Frame'))).toHaveCount(0); // Nobody offers it here.
+  // Nor does the main process do it when the page asks.
+  const refused = await run.page.evaluate(() => Promise.all(['shot-rail', 'rift-frame', '../x', 'kakunouko-launcher'].flatMap(app => [window.launcher.place(app, true), window.launcher.updates(app, 'install')])));
+  expect(refused.map(answer => answer.problem?.key)).toEqual(Array(8).fill('tool.unknown'));
   await button('安装', await shown('Tape Deck')).click();
   const part = region('安装'), place = part.getByRole('group', { name: '安装位置' });
   await expect(part).toContainText('版本 1.1.0');
@@ -303,13 +306,16 @@ test('a tool is not installed from a wrong file, nor over something that is ther
   expect(existsSync(placed(folder, 'Tape Deck'))).toBe(false);
   await button('返回').click();
   await button('安装', row('Rift Frame')).click();
+  await expect(region('安装')).toContainText('版本 1.1.0');
+  const asked = it.requests.length;
   await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
   await expect(region('安装').getByRole('alert')).toContainText('已经存在，没有改动它');
   expect(readFileSync(taken, 'utf8')).toBe('mine');
   await run.answer(it.at('other'));
+  expect(it.requests).toHaveLength(asked); // Said before the download.
   await button('更改').click();
   await expect(region('安装').getByRole('alert')).toHaveCount(0); // That was about the old place.
-  await button('重试').click();
+  await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
   await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // This one has no list for the launcher.
   expect(existsSync(placed(it.at('other'), 'Rift Frame'))).toBe(true);
   await expect(run.page.getByTestId('task-strip')).toHaveCount(0); // Or leaving asks first.

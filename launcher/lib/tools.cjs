@@ -235,4 +235,4 @@ function cleanEnvironment(env = process.env) {
   return out;
 }
 
-module.exports = { problem, sharedRoot, awayDisk, isGone, versionIn, listTools, lockOf, listsInReach, forgetLists, tidy, freshOf, featuresOf, listsAProgram, isRunning, repairClosed, targetOf, cleanEnvironment };
+module.exports = { problem, sharedRoot, awayDisk, versionIn, listTools, lockOf, listsInReach, forgetLists, tidy, freshOf, featuresOf, listsAProgram, isRunning, repairClosed, targetOf, cleanEnvironment };

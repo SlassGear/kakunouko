@@ -60,9 +60,9 @@ function record(to, app, name, version) {
 }
 
 /** The same code with an older number, or in the clothes of a tool. Its addresses are inside the package. */
-function build(folder, version, more = {}) {
+function build(folder, version, more = {}, resources = []) {
   writeFileSync(at('releases.json'), live ? readFileSync(path.join(here, 'releases.json')) : JSON.stringify({ [OWN]: [site + 'release.json'], 'tape-deck': [site + 'tool.json'] }));
-  const extraResources = pack.build.extraResources.map(row => (row.to === 'releases.json' ? { ...row, from: at('releases.json') } : row));
+  const extraResources = [...pack.build.extraResources.map(row => (row.to === 'releases.json' ? { ...row, from: at('releases.json') } : row)), ...resources];
   writeFileSync(at('build.json'), JSON.stringify({ ...pack.build, ...more, extraResources, compression: 'store', directories: { output: at(folder) }, extraMetadata: { version },
     linux: { ...pack.build.linux, target: [{ target: 'AppImage', arch: ['x64'] }] } }));
   execFileSync(process.execPath, [createRequire(import.meta.url).resolve('electron-builder/cli.js'), '--publish', 'never', '--project', here, '--config', at('build.json')], { stdio: 'inherit' });
@@ -110,13 +110,21 @@ async function open(program) {
 }
 
 const INSTALLED = /^(打开|Open)$/;
-/** Installs a tool with the launcher, where it goes by itself. Returns the program. */
-async function installFrom(page, name) {
+/** Installs a tool with the launcher, in `folder` or where it goes by itself. Returns the program. */
+async function installFrom({ app, page }, name, folder) {
   const list = page.getByRole('listitem', { name });
   await list.getByRole('button', { name: /^(安装|Install)$/ }).click({ timeout: 60_000 });
-  await page.getByRole('button', { name: /^(安装|Install) \(/ }).click({ timeout: 60_000 });
+  const start = page.getByRole('button', { name: /^(安装|Install) \(/ });
+  await start.waitFor({ timeout: 60_000 });
+  if (folder) {
+    await app.evaluate(({ dialog }, chosen) => { dialog.showOpenDialog = async () => ({ filePaths: [chosen] }); }, folder);
+    await page.getByRole('button', { name: /^(更改|Change)$/ }).click();
+    await expect(page.getByRole('main')).toContainText(folder);
+  }
+  await start.click();
   await page.getByRole('button', { name: INSTALLED }).waitFor({ timeout: 600_000 });
-  const program = windows ? path.join(process.env.LOCALAPPDATA, 'Programs', name, `${name}.exe`) : at('home/Applications', name.replaceAll(' ', '-') + suffix);
+  const base = folder ?? (windows ? path.join(process.env.LOCALAPPDATA, 'Programs') : at('home/Applications'));
+  const program = windows ? path.join(base, name, `${name}.exe`) : path.join(base, name.replaceAll(' ', '-') + suffix);
   expect(existsSync(program)).toBe(true);
   await page.screenshot({ path: path.join(shots, `real-install-${name.toLowerCase().replaceAll(' ', '-')}-${process.platform}.png`) });
   say(`${name} was installed`);
@@ -128,7 +136,8 @@ try {
   const version = await offer();
   say(`offered: ${version}`);
   if (!live) { // Before the other build, which may reuse nothing of this one.
-    const tool = build('tool', '9.0.0', { appId: 'io.github.slassgear.tape-deck', productName: 'Tape Deck', artifactName: 'Tool-${version}.${ext}', win: { ...pack.build.win, executableName: 'Tape Deck' } });
+    const tool = build('tool', '9.0.0', { appId: 'io.github.slassgear.tape-deck', productName: 'Tape Deck', artifactName: 'Tool-${version}.${ext}', win: { ...pack.build.win, executableName: 'Tape Deck' } },
+      [{ from: 'components.json', to: json(path.join(here, 'catalog.json')).tools.find(row => row.app === 'tape-deck').lock.replace('resources/', '') }]);
     cpSync(tool, at('site', path.basename(tool)));
     record('tool.json', 'tape-deck', path.basename(tool), '9.0.0');
   }
@@ -136,8 +145,10 @@ try {
   say(`installed ${OLD}`);
   if (!live) {
     const first = await open(launcher), userData = await first.app.evaluate(({ app }) => app.getPath('userData'));
-    const program = await installFrom(first.page, 'Tape Deck');
+    const program = await installFrom(first, 'Tape Deck', at('我的 tools'));
     if (!windows) expect(readFileSync(program).equals(readFileSync(at('site/Tool-9.0.0.AppImage')))).toBe(true);
+    // Its list was taken out at once, or cleaning would not know what it needs.
+    if (!windows) await until('its list is there', () => existsSync(path.join(userData, 'locks')) && readdirSync(path.join(userData, 'locks')).some(name => /^tape-deck-\d+-\d+\.json$/.test(name)), 20);
     stopAll();
     await new Promise(resolve => setTimeout(resolve, 1000));
     if (windows) rmSync(path.join(userData, 'installed.json')); // Windows itself knows of it.
@@ -187,7 +198,7 @@ try {
     await until(`Tape Deck went from ${had} to ${wanted}`, () => json(entry).version === wanted);
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
     await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();
-    await installFrom(again.page, 'Rift Frame');
+    await installFrom(again, 'Rift Frame');
     if (windows) { // An AppImage would need another setting to run in a container.
       await again.page.getByRole('button', { name: INSTALLED }).click();
       await until('Rift Frame runs', () => execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Rift Frame.exe'], { encoding: 'utf8' }).includes('Rift Frame.exe'));

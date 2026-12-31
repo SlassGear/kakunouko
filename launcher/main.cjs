@@ -6,7 +6,7 @@ const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
-const { Installs, reaches, defaultFolder, programIn, setUp } = require('./lib/installs.cjs');
+const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp } = require('./lib/installs.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -88,6 +88,8 @@ const updates = new Updates({
     installs.add(name, row);
     await lookUp();
     readTools();
+    // Now, or what it shares with others would look unused until somebody turns to it.
+    await lockFile(name).catch(() => {});
     send('tools');
   },
   after: async name => {
@@ -236,6 +238,10 @@ function serve() {
     if (name !== OWN && !installable(name)) find(name);
     if (action === 'get') return updates.get(name);
     if (['check', 'download', 'cancel', 'install', 'installAndRestart', 'prepareGoBack'].includes(action)) {
+      if (action === 'install') {
+        if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
+        mustBeFree(placeOf(name)); // Before a long download.
+      }
       const done = action === 'install' ? updates.install(name, placeOf(name)) : updates[action](name);
       done?.catch?.(() => {}); // The state and the list of tasks say it.
       return action === 'check' ? done?.then(() => {}) : undefined;

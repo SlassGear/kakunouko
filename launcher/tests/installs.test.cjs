@@ -35,6 +35,20 @@ test('what was installed counts until the tool says something else', t => {
   assert.deepEqual(seen(), [['deck', '1.1.0', true]]);
 });
 
+test('a file that was replaced by hand, and a folder that was deleted with the tool', t => {
+  const { root, says, write, it, seen, program } = world(t);
+  says('deck', program, '1.0.0');
+  it.add('deck', { path: program, version: '1.1.0' });
+  assert.deepEqual(seen(), [['deck', '1.1.0', true]]);
+  write(program, 'the old one again');
+  says('deck', program, '1.0.0');
+  assert.deepEqual(seen(), [['deck', '1.0.0', true]]);
+  const far = write(path.join(root, 'a/b/Far'));
+  it.add('far', { path: far, version: '1.0.0' });
+  fs.rmSync(path.join(root, 'a'), { recursive: true });
+  assert.deepEqual(seen(), [['deck', '1.0.0', true]]);
+});
+
 test('an uninstalled tool, one on a missing disk, and a damaged file', t => {
   const { root, write, it, seen, program } = world(t);
   it.add('deck', { path: program, version: '1.1.0' });
