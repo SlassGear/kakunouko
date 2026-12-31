@@ -4,6 +4,9 @@
       "unit": "01",
       "app": "rift-frame",
       "kind": "desktop",
+      "program": "Rift Frame",
+      "lock": "resources/studio/source/rift_frame/data/components.json",
+      "lockSince": "0.15.0",
       "page": "tools/h3-character-studio/",
       "offline": "downloads/#h3-offline-win",
       "about": {
@@ -45,6 +48,8 @@
       "unit": "03",
       "app": "tape-deck",
       "kind": "desktop",
+      "program": "Tape Deck",
+      "lock": "resources/studio/source/tape_deck/data/components.json",
       "page": "tools/ace-music-studio/",
       "offline": "downloads/#ace-offline-win",
       "about": {
@@ -78,6 +83,7 @@
       "unit": "04",
       "app": "shot-rail",
       "kind": "desktop",
+      "program": "Shot Rail",
       "page": "tools/shot-rail/",
       "paused": true,
       "about": {
@@ -111,6 +117,7 @@
       "unit": "05",
       "app": "silent-cartographer",
       "kind": "desktop",
+      "program": "The Silent Cartographer",
       "page": "tools/silent-cartographer/",
       "paused": true,
       "about": {

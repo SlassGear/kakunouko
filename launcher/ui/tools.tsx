@@ -30,12 +30,12 @@ export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: s
 
 export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; apps: Record<string, string>; opener: Opener }) {
   const { t, locale } = x;
-  const { env, problem, retry } = useEnvironmentOf(tool, true);
+  const { env, problem, retry } = useEnvironmentOf(tool, Boolean(tool.lock));
   const entry = entryOf(tool.app), hangar = useHangar(), starting = opener.opening.has(tool.app);
   return <div>
     <header style={colourOf(tool.app)} className={`mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 ${hangar
       ? 'relative min-h-44 overflow-hidden rounded-2xl border border-border bg-[linear-gradient(100deg,#17151ef0_34%,color-mix(in_srgb,var(--unit)_40%,#17151e))] py-5 pr-64 pl-6 max-[900px]:pr-52' : ''}`}>
-      {hangar ? <Machine app={tool.app} className={`absolute drop-shadow-[0_14px_20px_#0008] ${!entry ? 'top-1/2 right-8 size-28 -translate-y-1/2' : isWide(tool.app) ? 'top-1/2 right-6 w-54 -translate-y-1/2 max-[900px]:w-46' : 'top-3 right-12 h-58'}`} /> : <Logo app={tool.app} size={64} />}
+      {hangar ? <Machine app={tool.app} className={`absolute drop-shadow-[0_14px_20px_#0008] ${!entry ? 'top-1/2 right-8 size-28 -translate-y-1/2' : isWide(tool.app) ? 'top-1/2 right-6 w-54 -translate-y-1/2 max-[900px]:w-46' : 'top-3 right-12 h-58 max-[900px]:right-6'}`} /> : <Logo app={tool.app} size={64} />}
       <div className={hangar ? 'w-full' : 'min-w-60 flex-1'}>
         <h1 className={`flex flex-wrap items-baseline gap-x-2 leading-tight wrap-anywhere font-semibold tracking-tight ${hangar ? 'text-3xl' : 'text-xl'}`}>{nameOf(tool.app)}<Code app={tool.app} />{entry?.paused && <Badge variant="secondary" className="self-center">{t('paused')}</Badge>}</h1>
         <p className="mt-0.5 text-sm text-muted-foreground">{roleOf(tool.app, locale)}</p>
@@ -44,14 +44,14 @@ export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; ap
       </div>
       <div className="flex gap-2">
         <Button size="icon" disabled={!tool.connected} onClick={() => ask(host.reveal(tool.app))} aria-label={t('reveal')} title={t('reveal')} className={hangar ? 'order-1' : ''}><FolderOpen aria-hidden /></Button>
-        <Button variant="default" disabled={!tool.connected || starting} onClick={() => opener.open(tool.app)}>{t(starting ? 'opening' : 'open')}</Button>
+        <Button variant="default" data-open disabled={!tool.connected || starting} onClick={() => opener.open(tool.app)}>{t(starting ? 'opening' : 'open')}</Button>
       </div>
     </header>
     <UpdatePart app={tool.app} version={tool.version} page={entry?.page ?? ''} note={t(entry?.paused ? 'pausedNote' : 'noUpdates')} {...x} />
-    {entry?.offline && <Section title={t('offlineDownload')} note={t('offlineFor', { version: tool.version })}>
+    {entry?.offline && tool.lock && <Section title={t('offlineDownload')} note={t('offlineFor', { version: tool.version })}>
       <div><Button onClick={() => ask(host.page(pageOf(entry.offline!, locale)))}>{t('openDownloads')}<ArrowUpRight className="size-3.5" aria-hidden /></Button></div>
     </Section>}
-    {problem ? <Trouble problem={problem} locale={locale}><Button onClick={retry}>{t('retry')}</Button></Trouble>
+    {!tool.lock ? <Section title={t('content')}><p className="text-muted-foreground">{t('ownContent')}</p></Section> : problem ? <Trouble problem={problem} locale={locale}><Button onClick={retry}>{t('retry')}</Button></Trouble>
       : env && <EnvironmentPage key={tool.version} env={env} locale={locale} apps={apps} sections={['components', 'bundle', 'checkup']} layout="cards" />}
   </div>;
 }

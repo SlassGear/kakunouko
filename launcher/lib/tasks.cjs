@@ -40,7 +40,8 @@ class Tasks extends EventEmitter {
   cancel(id) {
     const task = this.list.find(t => t.id === id && ['queued', 'running'].includes(t.state));
     if (!task) return;
-    task.stopping = true;
+    if (task.state === 'queued') Object.assign(task, { state: 'cancelled', problem: { key: 'cancelled', detail: 'cancelled', values: {} } }); // It never began.
+    else task.stopping = true;
     task.stop.abort();
     this.emit('change');
     this.emit('cancel', task);

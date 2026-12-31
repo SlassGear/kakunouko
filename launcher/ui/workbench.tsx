@@ -75,7 +75,8 @@ function Row({ view, opener, onManage, t, locale }: Shared & { view: View; opene
   </li>;
 }
 
-function CatalogCard({ entry, locale, t }: Shared & { entry: Entry }) {
+/** `install` leads to the page that installs it; `busy` says that this goes on. */
+function CatalogCard({ entry, install, busy, locale, t }: Shared & { entry: Entry; install?: () => void; busy: boolean }) {
   const go = (address: string) => ask(host.page(pageOf(address, locale)));
   return <li className="sg-host flex flex-wrap content-center items-center gap-x-3 gap-y-2.5 rounded-xl border border-border bg-card px-3.5 py-3" aria-label={nameOf(entry.app)}>
     <Logo app={entry.app} size={36} />
@@ -83,7 +84,8 @@ function CatalogCard({ entry, locale, t }: Shared & { entry: Entry }) {
       <p className="flex items-baseline gap-2"><span className="truncate font-medium" title={nameOf(entry.app)}>{nameOf(entry.app)}</span><Code app={entry.app} /></p>
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entry.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{entry.paused ? t('pausedShort') : `${roleOf(entry.app, locale)} · ${t(entry.kind)}`}</span></p>
     </div>
-    {entry.open ? <Button onClick={() => go(entry.open!)}>{t('openWeb')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
+    {install ? <Button variant="default" data-manage={entry.app} onClick={install}>{t(busy ? 'installing' : 'install')}</Button>
+      : entry.open ? <Button onClick={() => go(entry.open!)}>{t('openWeb')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
       : <Button variant="ghost" onClick={() => go(entry.page)}>{t('site')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>}
     {entry.offline && <div className="flex basis-full items-center gap-3 border-t border-border pt-2.5">
       <Button onClick={() => go(entry.offline!)}>{t('offline')}<ArrowUpRight className="size-3.5" aria-hidden /></Button>
@@ -110,14 +112,14 @@ function Latest({ view: { tool }, opener, onManage, t, locale }: Shared & { view
   </section>;
 }
 
-export function Workbench({ views, opener, manage, ...x }: Shared & { views: View[]; opener: Opener; manage(app: string): void }) {
+export function Workbench({ views, installable, setups, opener, manage, ...x }: Shared & { views: View[]; installable: string[]; setups: string[]; opener: Opener; manage(app: string): void }) {
   const { t } = x;
   const rest = entries.filter(entry => !views.some(view => view.tool.app === entry.app)), latest = latestOf(views);
   return <div className="space-y-7">
     {latest && <Latest view={latest} opener={opener} onManage={() => manage(latest.tool.app)} {...x} />}
     <section aria-label={t('installed')} className="space-y-2.5">
       {views.length === 0 ? <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border">
-        <div className="self-center p-8"><h1 className="text-xl font-semibold tracking-tight">{t('none')}</h1><p className="mt-1.5 text-sm text-muted-foreground">{t('noneNote')}</p></div>
+        <div className="self-center p-8"><h1 className="text-xl font-semibold tracking-tight">{t('none')}</h1><p className="mt-1.5 text-sm text-muted-foreground">{t(installable.length ? 'installHint' : 'noneNote')}</p></div>
         <img src={scene} alt="" draggable={false} className="h-60 w-full object-cover" />
       </div> : <>
         <h2 className="text-sm font-semibold">{t('installed')}</h2>
@@ -128,7 +130,7 @@ export function Workbench({ views, opener, manage, ...x }: Shared & { views: Vie
     </section>
     {rest.length > 0 && <section aria-label={t('more')} className="space-y-2.5">
       <h2 className="text-sm font-semibold">{t(views.length ? 'more' : 'allTools')}</h2>
-      <ul className="grid gap-2.5 min-[860px]:grid-cols-2">{rest.map(entry => <CatalogCard key={entry.app} entry={entry} {...x} />)}</ul>
+      <ul className="grid gap-2.5 min-[860px]:grid-cols-2">{rest.map(entry => <CatalogCard key={entry.app} entry={entry} install={installable.includes(entry.app) ? () => manage(entry.app) : undefined} busy={setups.includes(entry.app)} {...x} />)}</ul>
     </section>}
   </div>;
 }

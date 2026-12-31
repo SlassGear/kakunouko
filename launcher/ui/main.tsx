@@ -6,6 +6,7 @@ import { Button } from './components/button';
 import { focusQuietly, TooltipProvider } from './components/tooltip';
 import { Backdrop, HangarHome, Rail } from './hangar';
 import { ask, entries, host, OWN_PAGE, pageOf, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
+import { InstallPage } from './install';
 import { nameOf } from './names';
 import { Hangar, Trouble } from './parts';
 import { SearchDialog } from './search';
@@ -40,6 +41,7 @@ const none: Tool[] = [];
 function App({ start }: { start: Info }) {
   const [info, setInfo] = useState(start);
   const [tools, setTools] = useState<Tool[] | null>(null);
+  const [installable, setInstallable] = useState<string[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [page, setPage] = useState<Page>('tools');
   const [managed, setManaged] = useState<string | null>(null);
@@ -50,7 +52,7 @@ function App({ start }: { start: Info }) {
   useLook(hangar);
   useEffect(() => { document.documentElement.lang = locale; document.title = t('name'); }, [locale, t]);
   useEffect(() => {
-    const read = () => { ask(host.tools()).then(setTools, () => {}); };
+    const read = () => { Promise.all([ask(host.tools()), ask(host.installable())]).then(([all, others]) => { setTools(all); setInstallable(others); }, () => {}); }; // Together, or a tool that was just installed would be neither for a moment.
     read();
     ask(host.tasks()).then(setTasks, () => {});
     const stops = [host.onTools(read), host.onTasks(setTasks)];
@@ -78,7 +80,15 @@ function App({ start }: { start: Info }) {
   }, [managed]);
 
   const tool = managed ? tools?.find(row => row.app === managed) : undefined;
-  const home = page === 'tools' && !tool;
+  const fresh = managed && !tool && installable.includes(managed) ? managed : undefined, inside = tool?.app ?? fresh;
+  // A tool was just installed: its page takes the place of the one that installed it.
+  const wasFresh = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (wasFresh.current && wasFresh.current === tool?.app && document.activeElement === document.body) document.querySelector<HTMLElement>('[data-open]')?.focus();
+    wasFresh.current = fresh;
+  }, [fresh, tool?.app]);
+  const setups = tasks.filter(task => isActive(task) && task.name === 'setup').map(task => task.app);
+  const home = page === 'tools' && !inside;
   const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;
   const views = useViews(tools ?? none, `${home} ${over}`);
   const usage = useUsage(info.own, over);
@@ -90,7 +100,7 @@ function App({ start }: { start: Info }) {
   const manage = (app: string) => { setPage('tools'); setManaged(app); setChosen(app); };
   const change = (part: Partial<Settings>) => { setUnsaved(null); ask(host.settings(part)).then(saved => setInfo(now => ({ ...now, ...saved })), setUnsaved); };
   const shown = chosen && (entries.some(e => e.app === chosen) || views.some(v => v.tool.app === chosen)) ? chosen : latestOf(views)?.tool.app ?? entries[0]!.app;
-  const navigation = { page, managed: tool ? managed : null, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
+  const navigation = { page, managed: inside ? managed : null, views, active, usage, go, manage, search: () => setDialog('search'), settings: () => setDialog('settings'), ...x };
   const stage = hangar && home; // Fills the window instead of scrolling.
 
   return <Hangar value={hangar}><TooltipProvider delayDuration={300}>
@@ -99,8 +109,8 @@ function App({ start }: { start: Info }) {
       {hangar ? <Rail {...navigation} /> : <Sidebar {...navigation} />}
       <div key="page" className={`relative z-10 flex min-w-0 flex-1 flex-col ${hangar ? '' : 'mt-2 overflow-hidden rounded-tl-xl border-t border-l border-border bg-card'}`}>
         <header className={`drag bar flex shrink-0 items-center gap-1.5 px-6 text-sm font-medium ${hangar ? 'h-12' : 'h-11.5 border-b border-border'}`}>
-          {tool && <Button variant="ghost" size="icon" className="-ml-2" data-back onClick={() => setManaged(null)} aria-label={t('back')} title={t('back')}><ArrowLeft aria-hidden /></Button>}
-          {!stage && <span className="truncate">{tool ? nameOf(tool.app) : t(page)}</span>}
+          {inside && <Button variant="ghost" size="icon" className="-ml-2" data-back onClick={() => setManaged(null)} aria-label={t('back')} title={t('back')}><ArrowLeft aria-hidden /></Button>}
+          {!stage && <span className="truncate">{inside ? nameOf(inside) : t(page)}</span>}
         </header>
         {trouble && <div className={`w-full shrink-0 ${stage ? 'absolute top-12 z-20 px-10 max-[900px]:px-6' : 'mx-auto max-w-4xl px-7 pt-4 max-[900px]:px-5'}`}>
           <div className={`max-h-60 overflow-auto rounded-lg ${stage ? 'border border-border bg-popover shadow-2xl' : 'bg-card'}`}><Trouble problem={trouble} locale={locale}><Button onClick={() => { opener.dismiss(); setUnsaved(null); }}>{t('dismiss')}</Button></Trouble></div>
@@ -111,8 +121,9 @@ function App({ start }: { start: Info }) {
               <UpdateNotice updates={updatesOf(info.own, pageOf(OWN_PAGE, locale))} locale={locale} name={t('name')} />
             </div>
             {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} {...x} />
-              : hangar ? <div className="flex min-h-[26rem] flex-1 shrink-0 flex-col"><HangarHome views={views} chosen={shown} onChoose={setChosen} opener={opener} manage={manage} {...x} /></div>
-                : <Workbench views={views} opener={opener} manage={manage} {...x} />)}
+              : fresh ? <InstallPage key={fresh} app={fresh} windows={info.platform === 'win32'} {...x} />
+              : hangar ? <div className="flex min-h-[26rem] flex-1 shrink-0 flex-col"><HangarHome views={views} installable={installable} setups={setups} chosen={shown} onChoose={setChosen} opener={opener} manage={manage} {...x} /></div>
+                : <Workbench views={views} installable={installable} setups={setups} opener={opener} manage={manage} {...x} />)}
             {page === 'shared' && <>
               <p className="mb-5 text-sm text-muted-foreground">{t('sharedNote')}</p>
               <UsageSummary usage={usage} t={t} />
@@ -125,7 +136,7 @@ function App({ start }: { start: Info }) {
       </div>
     </div>
     {dialog === 'settings' && <SettingsDialog info={info} problem={unsaved} t={t} onChange={change} onClose={() => setDialog(null)} />}
-    {dialog === 'search' && <SearchDialog views={views} opener={opener} go={go} manage={manage} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
+    {dialog === 'search' && <SearchDialog views={views} installable={installable} opener={opener} go={go} manage={manage} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
   </TooltipProvider></Hangar>;
 }
 

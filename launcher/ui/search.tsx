@@ -14,8 +14,8 @@ const match = (_value: string, typed: string, words: string[] = []) => {
   return within(words[0] ?? '') ? 1 : within(words.join(' ')) ? 0.5 : 0;
 };
 
-export function SearchDialog({ views, opener, go, manage, settings, setTheme, onClose, t, locale }: Shared & {
-  views: View[]; opener: Opener; go(page: Page): void; manage(app: string): void; settings(): void; setTheme(theme: Theme): void; onClose(): void;
+export function SearchDialog({ views, installable, opener, go, manage, settings, setTheme, onClose, t, locale }: Shared & {
+  views: View[]; installable: string[]; opener: Opener; go(page: Page): void; manage(app: string): void; settings(): void; setTheme(theme: Theme): void; onClose(): void;
 }) {
   const [typed, setTyped] = useState('');
   const rest = entries.filter(entry => !views.some(view => view.tool.app === entry.app));
@@ -39,6 +39,7 @@ export function SearchDialog({ views, opener, go, manage, settings, setTheme, on
             {views.map(({ tool }) => offline(tool.app))}
           </CommandGroup>}
           {rest.length > 0 && <CommandGroup heading={t(views.length ? 'more' : 'allTools')}>
+            {rest.filter(({ app }) => installable.includes(app)).map(({ app }) => item(`install ${app}`, <Logo app={app} size={24} />, t('installOf', { name: nameOf(app) }), [...namesOf(app), '安装 下载 install download'], () => manage(app), { app }))}
             {rest.map(({ app, open, page }) => item(`site ${app}`, <Logo app={app} size={24} />, t(open ? 'openTool' : 'siteOf', { name: nameOf(app) }), namesOf(app), () => site(open ?? page), { app }))}
             {rest.map(({ app }) => offline(app))}
           </CommandGroup>}

@@ -133,9 +133,9 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 ## 启动器（预览版）
 
-`launcher/` 是格纳库的桌面启动器，在[官网](https://slassgear.com/downloads/#kakunouko)下载。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。安装包没有签名。它启动时检查自己和各工具的新版本，点击后才下载和安装；tar.gz 版不能替换自己，会打开下载页。
+`launcher/` 是格纳库的桌面启动器，在[官网](https://slassgear.com/downloads/#kakunouko)下载。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。安装包没有签名。它能下载并安装还没装的工具；启动时检查自己和各工具的新版本，点击后才下载和安装；tar.gz 版不能替换自己，会打开下载页。
 
-- 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。工具要集成了 libkakunouko，并且自己打开过一次。
+- 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。自己安装的工具要集成了 libkakunouko 并打开过一次；从格纳库装的马上就有。
 - 列出其他 SG 工具，管理共用的模型、存放位置和磁盘占用；安装、修复、更新和搬移都在一个任务列表里依次进行。
 - 修复一个工具的内容前要先关闭它。功能的名称取自工具自己的组件清单，没有时取自 `launcher/catalog.json`。
 - 外观可选跟随系统（默认）、浅色、深色和 SlassGear；最后一种换成机库版面，只有深色。
@@ -143,7 +143,8 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 - `launcher/catalog.json` 里标了 `paused` 的工具显示「监修中」，不给下载入口；已经安装的照常使用。
 - Ctrl K 搜索工具、离线包、页面和外观。
 - 下载、校验、更新都由 `kakunouko` 和上面的客户端完成，和工具自己做没有区别，两边同时安装同一项也只下载一次。
-- 更新记录的地址写在 `launcher/releases.json`，启动器自己用 `kakunouko-launcher`。没有写的、以及 `launcher/catalog.json` 里标为 `paused`（监修中）的不检查更新，只给出官网链接。
+- 安装工具用的也是更新记录，同样只认 SHA-512。默认装到 Windows 的 `%LOCALAPPDATA%\Programs\<工具>` 或 Linux 的 `~/Applications`，可以改；那里已经有东西时不覆盖。能安装的工具在 `launcher/catalog.json` 里有 `program`（安装后的程序名，安装包的 appId 须为 `io.github.slassgear.<app>`）；`lock` 是安装包里组件清单的位置（`lockSince` 是从哪个版本起可用），有它就能在工具第一次打开前管理模型。启动器记下自己装了什么，Windows 上还读系统的安装登记，所以不集成 kit 的工具也能打开和更新，只是模型在工具自己的界面里管理。
+- 更新记录的地址写在 `launcher/releases.json`，启动器自己用 `kakunouko-launcher`。没有写的、以及 `launcher/catalog.json` 里标为 `paused`（监修中）的不检查更新，也不能安装，只给出官网链接。
 
 ```
 cd launcher

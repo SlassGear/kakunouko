@@ -66,6 +66,14 @@ export async function world() {
     return file;
   }
 
+  /** What a tool finds next to it when it is opened. Its log is there too. */
+  it.prepare = (program, app, features) => {
+    const log = path.join(path.dirname(program), 'log.txt');
+    writeFileSync(log, '');
+    writeFileSync(program + '.json', JSON.stringify({ kit: bin('kakunouko'), lock: lock(app, features, {}), log }));
+    return () => readFileSync(log, 'utf8');
+  };
+
   /** Puts a tool on the computer and opens it once. */
   it.addTool = (app, features, { stay = false, version = '1.0.0', titles = {} } = {}) => {
     const folder = at('tools', app), program = path.join(folder, windows ? 'Tool.exe' : 'Tool.AppImage'), log = path.join(folder, 'log.txt');
