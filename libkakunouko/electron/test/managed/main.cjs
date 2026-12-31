@@ -1,7 +1,7 @@
 // A launcher that updates another tool and takes it back. test/managed.mjs drives it.
 const { app } = require('electron');
 const { createHash } = require('node:crypto');
-const { appendFileSync, copyFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, copyFileSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { Kit, createUpdater } = require('../../index.cjs');
 
@@ -37,6 +37,15 @@ app.whenReady().then(async () => {
   await other.check();
   await other.download();
   await other.installAndRestart().catch(error => say(error.message));
+
+  say('-- one answers too late, one does not stop, the last one is slow');
+  const patient = create('slow.json');
+  listen(patient);
+  await patient.check();
+  await patient.download();
+  await new Promise(resolve => setTimeout(resolve, 1000)); // Whatever comes late must not touch it.
+  say(`kept ${readFileSync(path.join(test.kept, 'Tool-1.1.0.AppImage'), 'utf8')}`);
+  rmSync(test.kept, { recursive: true });
 
   say('-- update and go back');
   const updater = create('latest.json');

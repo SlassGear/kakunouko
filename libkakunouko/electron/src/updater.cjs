@@ -45,6 +45,25 @@ class Fetcher extends BaseUpdater {
   }
 }
 
+/**
+ * electron-updater forgets about a request on cancel but does not end it, and says nothing of
+ * data without a Content-Length. `heard` runs for all that arrives; the answer ends the requests.
+ */
+function watchRequests(updater, size, heard, tooMuch) {
+  const { httpExecutor } = updater, requests = [], create = httpExecutor.createRequest;
+  httpExecutor.createRequest = (options, callback) => {
+    let bytes = 0;
+    const request = create.call(httpExecutor, options, response => {
+      heard();
+      callback(response); // Connects the file first, so that it misses nothing.
+      response.on('data', block => { heard(); if ((bytes += block.length) > size) tooMuch(); });
+    });
+    requests.push(request);
+    return request;
+  };
+  return () => { for (const request of requests) request.abort(); };
+}
+
 async function sha512(file) {
   const hash = createHash('sha512');
   for await (const block of createReadStream(file)) hash.update(block);
@@ -149,17 +168,20 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
       if (token.cancelled) break;
       // An address that has gone silent must not keep the next one from its turn.
       const attempt = new CancellationToken(token);
-      const giveUp = () => { last = new Error(`${new URL(address).host} sends nothing`); attempt.cancel(); };
-      let timer = setTimeout(giveUp, stallSeconds * 1000);
+      const giveUp = why => { if (attempt.cancelled) return; last = new Error(`${new URL(address).host} ${why}`); attempt.cancel(); };
+      let timer;
+      const wait = () => { clearTimeout(timer); if (!attempt.cancelled) timer = setTimeout(giveUp, stallSeconds * 1000, 'sends nothing'); };
       const updater = await updaterFor(item, address, dir);
+      attempt.onCancel(watchRequests(updater, item.file.size, wait, () => giveUp('sends more than the file')));
+      wait();
       updater.on('download-progress', p => {
-        clearTimeout(timer);
-        timer = setTimeout(giveUp, stallSeconds * 1000);
-        set({ state: 'downloading', version: item.version, percent: Math.floor(p.percent), rate: Math.round(p.bytesPerSecond) });
+        if (!attempt.cancelled) set({ state: 'downloading', version: item.version, percent: Math.floor(p.percent), rate: Math.round(p.bytesPerSecond) });
       });
       try {
         await updater.checkForUpdates();
         const [downloaded] = await updater.downloadUpdate(attempt);
+        // The hash was taken from what arrived. This is what was written.
+        if (await sha512(downloaded) !== item.file.sha512) throw new Error(`${downloaded} was not written correctly`);
         await keep(dir, { version: item.version, file: item.file }, downloaded);
         ready = { updater, version: item.version, from, sha512: item.file.sha512, file: managed ? file : downloaded };
         return set({ state: 'ready', version: item.version });
