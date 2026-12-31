@@ -32,7 +32,7 @@ const table = {
   offlineFor: ['从夸克或百度网盘下载，通常更快。离线包仅限 Windows，体积很大，大小和内容见下载页。版本要与已安装的 {version} 一致，下载后在下面的“离线包”里导入。', 'Download the models from Quark or Baidu cloud storage. Bundles are for Windows only and very large; the page shows size and content. The version has to match yours, {version}. Then import the bundle under “Offline bundle” below.'],
   openDownloads: ['打开下载页', 'Open the download page'],
   paused: ['监修中', 'Under review'],
-  pausedShort: ['暂不提供下载', 'No downloads for now'],
+  pausedShort: ['暂不提供下载', 'No downloads'],
   pausedNote: ['这个工具正在监修，暂时不提供下载。已经安装的可以照常使用。', 'This tool is under review and has no downloads for now. If it is installed, it keeps working.'],
   details: ['管理', 'Manage'],
   back: ['返回', 'Back'],
