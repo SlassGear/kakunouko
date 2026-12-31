@@ -16,7 +16,7 @@ function now(task: Task, t: T): string {
   if (task.stopping && isActive(task)) return t('stopping');
   const p = task.progress;
   if (task.state !== 'running' || !p) return t(task.state);
-  if (p.stage === 'closing') return t(p.reason === 'running' ? 'stage.closing.running' : 'stage.closing.task');
+  if (p.stage === 'closing') return t(p.reason === 'tool-open' ? 'stage.closing.running' : 'stage.closing.task');
   return t(`stage.${p.stage}` as Key);
 }
 

@@ -17,7 +17,7 @@ export function DialogContent({ name, className, children, ...props }: Component
     <DialogPrimitive.Content data-slot="dialog-content" aria-describedby={undefined}
       onCloseAutoFocus={event => {
         event.preventDefault();
-        if (document.querySelector('[role=dialog]')) return; // Another one took over.
+        if (document.querySelector('[role=dialog]') || document.activeElement !== document.body) return; // Another dialog or the next page took over.
         const target = before?.isConnected ? before : document.querySelector(`[data-dialog="${name}"]`);
         if (target !== document.body) (target as HTMLElement | null)?.focus();
       }}

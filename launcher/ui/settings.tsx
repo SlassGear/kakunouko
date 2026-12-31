@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
+import type { Problem } from '@slassgear/libkakunouko-react';
 import { scene } from './art';
 import { Button } from './components/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './components/dialog';
 import { RadioGroup, RadioGroupItem } from './components/radio-group';
 import type { Info, Locale, Settings, Theme } from './host';
 import type { T } from './text';
+import { Trouble } from './parts';
 import { UpdatePart } from './tools';
 
 /** A small picture of a look, in its own colours whatever the present look is. */
@@ -21,10 +23,11 @@ const pictures: Record<Theme, ReactNode> = {
     <span className="absolute inset-x-1.5 bottom-1.5 flex gap-1">{['#f43f5e', '#a855f7', '#3b82f6', '#4ade80'].map(c => <span key={c} className="h-3 flex-1 rounded-xs border bg-black/60" style={{ borderColor: c }} />)}</span></span>,
 };
 
-export function SettingsDialog({ info, t, onChange, onClose }: { info: Info; t: T; onChange(change: Partial<Settings>): void; onClose(): void }) {
+export function SettingsDialog({ info, problem, t, onChange, onClose }: { info: Info; problem: Problem | null; t: T; onChange(change: Partial<Settings>): void; onClose(): void }) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent name="settings" className="max-w-[min(38rem,calc(100%-3rem))] p-6">
       <div className="mb-5 flex items-center justify-between"><DialogTitle>{t('settings')}</DialogTitle><DialogClose asChild><Button variant="ghost">{t('close')}</Button></DialogClose></div>
+      {problem && <div className="mb-5"><Trouble problem={problem} locale={info.locale} /></div>}
       <p id="look" className="mb-2 text-sm font-medium">{t('theme')}</p>
       <RadioGroup value={info.settings.theme} onValueChange={theme => onChange({ theme: theme as Theme })} aria-labelledby="look" className="grid-cols-4">
         {(Object.keys(pictures) as Theme[]).map(theme => <label key={theme} className="cursor-pointer rounded-xl border border-border p-1.5 hover:border-input has-data-[state=checked]:border-ring has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-ring">

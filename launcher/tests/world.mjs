@@ -116,7 +116,10 @@ export async function world() {
     }, answers);
     await answer();
     return { app, page, errors, answer, asked: () => app.evaluate(() => globalThis.asked),
-      shot: name => page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' }) };
+      shot: name => { // On a busy computer the first try may fail.
+        const take = () => page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
+        return take().catch(take);
+      } };
   };
 
   it.end = async () => {

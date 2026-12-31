@@ -409,6 +409,16 @@ for (const theme of ['light', 'slassgear']) test(`the keyboard goes back to wher
   await expect(run.page.getByRole('alert')).toHaveCount(0);
   await button('管理', await shown('Rift Frame')).press('Enter');
   await expect(button('返回')).toBeFocused();
+  await button('返回').press('Enter');
+  await keyboard.press('Control+k');
+  await keyboard.type('管理 rift');
+  await keyboard.press('Enter');
+  await expect(button('返回')).toBeFocused();
+  rmSync(it.at('profile/launcher.json'));
+  mkdirSync(it.at('profile/launcher.json')); // Cannot be written.
+  await button('设置').click();
+  await look('深色').click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
   expect(run.errors).toEqual([]);
 });
 

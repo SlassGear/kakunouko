@@ -80,7 +80,7 @@ function App({ start }: { start: Info }) {
   const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;
   const views = useViews(tools ?? none, `${home} ${over}`);
   const usage = useUsage(info.own, over);
-  const opener = useOpener(), trouble = opener.problem ?? unsaved;
+  const opener = useOpener(), trouble = opener.problem ?? (dialog === 'settings' ? null : unsaved);
   const apps = Object.fromEntries([...entries.map(e => e.app), ...(tools ?? []).map(row => row.app)].map(app => [app, nameOf(app)]));
 
   const x = { locale, t };
@@ -122,7 +122,7 @@ function App({ start }: { start: Info }) {
         {page !== 'tasks' && <TaskStrip tasks={tasks} own={info.own} onOpen={() => go('tasks')} {...x} />}
       </div>
     </div>
-    {dialog === 'settings' && <SettingsDialog info={info} t={t} onChange={change} onClose={() => setDialog(null)} />}
+    {dialog === 'settings' && <SettingsDialog info={info} problem={unsaved} t={t} onChange={change} onClose={() => setDialog(null)} />}
     {dialog === 'search' && <SearchDialog views={views} opener={opener} go={go} manage={manage} settings={() => setDialog('settings')} setTheme={theme => change({ theme })} onClose={() => setDialog(null)} {...x} />}
   </TooltipProvider></Hangar>;
 }

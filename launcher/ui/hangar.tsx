@@ -57,7 +57,12 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
 
   const tileOf = (app: string) => strip.current?.querySelector<HTMLElement>(`[data-app="${CSS.escape(app)}"]`);
   // The one that was opened last may be far to the right.
-  useEffect(() => { tileOf(chosen)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [chosen, apps.length]);
+  useEffect(() => {
+    const show = () => tileOf(chosen)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    show();
+    addEventListener('resize', show);
+    return () => removeEventListener('resize', show);
+  }, [chosen, apps.length]);
   function choose(app: string) {
     onChoose(app);
     tileOf(app)?.focus();

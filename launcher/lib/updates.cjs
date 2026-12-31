@@ -77,7 +77,7 @@ class Updates {
         const tool = this.find(app);
         if (!tool) throw problem('tool.unknown', `${app} is not installed any more`);
         if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
-        return await isRunning(tool.path) ? 'running' : null;
+        return await isRunning(tool.path) ? 'tool-open' : null;
       },
       shutdown: self ? this.own.shutdown : async () => {},
       managed: self ? undefined : {
