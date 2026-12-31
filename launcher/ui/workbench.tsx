@@ -67,7 +67,7 @@ function Row({ view, opener, onManage, t, locale }: Shared & { view: View; opene
     <Logo app={tool.app} size={38} />
     <div className="min-w-0 flex-1">
       <p className="flex items-baseline gap-2"><span className="truncate font-medium" title={nameOf(tool.app)}>{nameOf(tool.app)}</span><Code app={tool.app} /></p>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entryOf(tool.app)?.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{[roleOf(tool.app, locale), t('version', { version: tool.version })].filter(Boolean).join(' · ')}</span></p>
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">{entryOf(tool.app)?.paused && <Badge variant="secondary">{t('paused')}</Badge>}<span className="truncate">{[!entryOf(tool.app)?.paused && roleOf(tool.app, locale), t('version', { version: tool.version })].filter(Boolean).join(' · ')}</span></p>
     </div>
     <Status view={view} t={t} className="w-44 shrink-0 max-[900px]:w-36" />
     <Button variant="ghost" data-manage={tool.app} onClick={onManage}><Settings2 aria-hidden />{t('details')}</Button>

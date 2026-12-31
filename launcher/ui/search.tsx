@@ -21,7 +21,7 @@ export function SearchDialog({ views, opener, go, manage, settings, setTheme, on
   const rest = entries.filter(entry => !views.some(view => view.tool.app === entry.app));
   const site = (address: string) => ask(host.page(pageOf(address, locale)));
   // In both languages, and with the number written in any way.
-  const namesOf = (app: string) => { const unit = unitOf(app); return unit ? [unit.name, unit.zh, unit.en.role, `SG-${unit.id}`, `SG${unit.id}`, `SG ${unit.id}`, `SG-${Number(unit.id)}`, `SG${Number(unit.id)}`] : [app]; };
+  const namesOf = (app: string) => { const unit = unitOf(app); const more = entryOf(app)?.paused ? ['监修中 under review'] : []; return unit ? [...more, unit.name, unit.zh, unit.en.role, `SG-${unit.id}`, `SG${unit.id}`, `SG ${unit.id}`, `SG-${Number(unit.id)}`, `SG${Number(unit.id)}`] : [app]; };
   const item = (id: string, icon: ReactNode, text: string, words: string[], action: () => void, { app, disabled }: { app?: string; disabled?: boolean } = {}) =>
     <CommandItem key={id} value={id} keywords={[text, ...words]} disabled={disabled} onSelect={() => { onClose(); action(); }}>{icon}<span className="min-w-0 truncate">{text}</span>{app && <span className="ml-auto"><Code app={app} /></span>}</CommandItem>;
   const offline = (app: string) => { const at = entryOf(app)?.offline; return at && item(`offline ${app}`, <ArrowUpRight className={small} aria-hidden />, t('offlineOf', { name: nameOf(app) }), [...namesOf(app), '网盘 离线包 下载 夸克 百度 network drive offline bundle download quark baidu'], () => site(at), { app }); };
@@ -39,7 +39,7 @@ export function SearchDialog({ views, opener, go, manage, settings, setTheme, on
             {views.map(({ tool }) => offline(tool.app))}
           </CommandGroup>}
           {rest.length > 0 && <CommandGroup heading={t(views.length ? 'more' : 'allTools')}>
-            {rest.map(({ app, open, page, paused }) => item(`site ${app}`, <Logo app={app} size={24} />, t(open ? 'openTool' : 'siteOf', { name: nameOf(app) }), [...namesOf(app), ...(paused ? ['监修中 under review'] : [])], () => site(open ?? page), { app }))}
+            {rest.map(({ app, open, page }) => item(`site ${app}`, <Logo app={app} size={24} />, t(open ? 'openTool' : 'siteOf', { name: nameOf(app) }), namesOf(app), () => site(open ?? page), { app }))}
             {rest.map(({ app }) => offline(app))}
           </CommandGroup>}
           <CommandGroup heading={t('pages')}>

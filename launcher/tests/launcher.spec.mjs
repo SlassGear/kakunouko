@@ -340,6 +340,10 @@ for (const theme of ['dark', 'slassgear']) test(`search with the keyboard alone:
   await keyboard.press('Enter');
   expect(await run.asked()).toEqual(['https://slassgear.com/apps/cadence/']);
   await keyboard.press('Control+k');
+  await keyboard.type('监修');
+  await expect(options.filter({ hasText: 'Shot Rail 官网' })).toHaveCount(1);
+  await expect(options.filter({ hasText: '打开 The Silent Cartographer' })).toHaveCount(1);
+  await keyboard.press('Control+a');
   await keyboard.type('网盘');
   await expect(options).toHaveText([/^Rift Frame 网盘离线包/, /^Tape Deck 网盘离线包/]);
   await keyboard.press('Control+a');
