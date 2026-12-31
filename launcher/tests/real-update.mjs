@@ -207,6 +207,7 @@ try {
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
     await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();
     await installFrom(again, 'Rift Frame');
+    await expect(again.page.getByRole('main')).toContainText(/H3 模型权重|H3 model weights/, { timeout: 60_000 }); // From the package, as it has not run yet.
     if (windows) { // An AppImage would need another setting to run in a container.
       await again.page.getByRole('button', { name: INSTALLED }).click();
       await until('Rift Frame runs', () => execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Rift Frame.exe'], { encoding: 'utf8' }).includes('Rift Frame.exe'));
