@@ -13,6 +13,7 @@ import (
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
 	"github.com/SlassGear/kakunouko/libkakunouko/lock"
+	"github.com/SlassGear/kakunouko/libkakunouko/release"
 )
 
 // UserFile is a model that the user chose by a link, e.g. a LoRA.
@@ -103,7 +104,7 @@ func (s *Store) userURLs(list []string) ([]string, error) {
 	var out []string
 	for _, address := range list {
 		u, err := url.Parse(address)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname())) {
+		if err != nil || u.Hostname() == "" || u.User != nil || !release.Secure(u) {
 			return nil, fault.New("mirror.invalid", map[string]any{"address": address}, "use an https:// address without credentials")
 		}
 		if rest, ok := strings.CutPrefix(address, huggingFace); ok {

@@ -5,7 +5,7 @@ import { EnvironmentPage, UpdateNotice, type Problem } from '@slassgear/libkakun
 import { Button } from './components/button';
 import { focusQuietly, TooltipProvider } from './components/tooltip';
 import { Backdrop, HangarHome, Rail } from './hangar';
-import { ask, entries, host, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
+import { ask, entries, host, OWN_PAGE, pageOf, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
 import { nameOf } from './names';
 import { Hangar, Trouble } from './parts';
 import { SearchDialog } from './search';
@@ -108,7 +108,7 @@ function App({ start }: { start: Info }) {
         <main ref={main} className="min-h-0 flex-1 overflow-auto">
           <div className={stage ? 'flex h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
             <div className={`space-y-3 empty:hidden ${stage ? 'px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
-              <UpdateNotice updates={updatesOf(info.own, '')} locale={locale} />
+              <UpdateNotice updates={updatesOf(info.own, pageOf(OWN_PAGE, locale))} locale={locale} />
             </div>
             {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} {...x} />
               : hangar ? <div className="min-h-0 flex-1"><HangarHome views={views} chosen={shown} onChoose={setChosen} opener={opener} manage={manage} {...x} /></div>

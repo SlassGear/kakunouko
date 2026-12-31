@@ -1,1 +1,7 @@
-{}
+{
+  "kakunouko-launcher": ["https://slassgear.com/downloads/kakunouko-launcher/release.json"],
+  "rift-frame": ["https://slassgear.com/downloads/rift-frame/release.json"],
+  "tape-deck": ["https://slassgear.com/downloads/tape-deck/release.json"],
+  "shot-rail": ["https://slassgear.com/downloads/shot-rail/release.json"],
+  "silent-cartographer": ["https://slassgear.com/downloads/silent-cartographer/release.json"]
+}

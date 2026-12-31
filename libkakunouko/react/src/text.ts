@@ -152,7 +152,7 @@ const table = {
   'error.store.busy': ['另一个 SG 工具正在下载、搬移或清理内容，请稍后重试。', 'Another SG tool is downloading, moving or deleting content. Try again later.'],
   'error.store.inUse': ['有打开的 SG 工具可能正在使用这些内容，也可能就是这个工具。请关闭后重试，已下载的部分会保留。', 'An open SG tool, perhaps this one, may be using this content. Close it and try again. What was downloaded is kept.'],
   'error.kit.gone': ['下载组件意外退出，请重启应用。', 'The download program ended unexpectedly. Restart the app.'],
-  'error.release.invalid': ['更新信息没有通过签名验证。', 'The update information failed its signature check.'],
+  'error.release.invalid': ['收到的更新信息不正确，没有使用。', 'The update information is not valid and was not used.'],
   'error.update.damaged': ['下载好的安装包后来被改动过，没有安装。请重试，会重新下载。', 'The installer was changed after it was downloaded and was not used. Try again to download it anew.'],
   'error.update.failed': ['更新没有完成。', 'The update did not finish.'],
   'error.unknown': ['操作没有完成。', 'That did not work.'],

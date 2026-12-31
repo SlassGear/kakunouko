@@ -17,7 +17,7 @@ app.whenReady().then(async () => {
   const kit = await Kit.open({ program: path.join(resources, process.platform === 'win32' ? 'kakunouko.exe' : 'kakunouko'),
     lock: path.join(resources, 'components.json'), version: app.getVersion(), appPath: process.env.APPIMAGE ?? process.execPath });
   let asked = 0;
-  const updater = createUpdater({ kit, channel: 'site', releaseUrls: test.releaseUrls, keys: test.keys, downloadBases: test.downloadBases,
+  const updater = createUpdater({ kit, channel: 'site', releaseUrls: test.releaseUrls,
     busy: async () => (asked++ < 1 ? 'rendering' : null), shutdown: async () => say('shutdown') });
   updater.onChange(s => { if (s.state !== 'downloading') say(s.state + (s.detail ? ` ${s.key} ${s.detail}` : '')); });
   const runs = readFileSync(test.log, 'utf8').split('\n').filter(line => line.endsWith(' started')).length;

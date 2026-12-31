@@ -30,7 +30,7 @@ func TestLockCheck(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.App != "rift-frame" || len(got.Components) == 0 {
 		t.Errorf("got %q, %v", out, err)
 	}
-	if _, err := call(t, "lock", "check", "../../examples/release-payload.json"); err == nil {
+	if _, err := call(t, "lock", "check", "../../examples/release.json"); err == nil {
 		t.Error("accepted another file")
 	}
 }

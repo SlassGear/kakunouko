@@ -1,0 +1,158 @@
+// Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, updates
+// itself to the one in release/. With --live it takes what the website offers, and then updates an older
+// Tape Deck too. On Windows this installs into the current user's account, so it is for CI.
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { _electron as electron, expect } from '@playwright/test';
+
+const OWN = 'kakunouko-launcher', OLD = '0.0.1';
+const TAPE_DECK = ['v0.4.0-preview.1', 'Tape-Deck-0.4.0-preview.1-']; // The first one that a launcher can manage.
+const live = process.argv.includes('--live'), windows = process.platform === 'win32';
+const here = path.dirname(import.meta.dirname), target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
+const suffix = windows ? '.exe' : '.AppImage', shots = path.join(here, 'test-screenshots');
+const temp = mkdtempSync(path.join(process.env.TEST_TEMP ?? process.env.RUNNER_TEMP ?? os.tmpdir(), 'hu-'));
+const at = (...parts) => path.join(temp, ...parts);
+for (const name of ['home', 'site', 'apps', 't']) mkdirSync(at(name), { mode: 0o700 });
+mkdirSync(shots, { recursive: true });
+const env = { ...process.env, HOME: at('home'), SLASSGEAR_HOME: at('shared'), XDG_CONFIG_HOME: at('home/config'), XDG_CACHE_HOME: at('home/cache'),
+  // What an update starts must not find the real screen either. An AppImage unpacks itself below TMPDIR,
+  // which shows whose process it is; a short name, for sockets in there.
+  XDG_RUNTIME_DIR: at('t'), XDG_SESSION_TYPE: 'x11', ...(!windows && { TMPDIR: at('t') }) };
+for (const name of ['XDG_DATA_HOME', 'APPIMAGE', 'APPDIR', 'WAYLAND_DISPLAY']) delete env[name];
+const json = file => JSON.parse(readFileSync(file, 'utf8'));
+const started = Date.now(), say = text => console.log(`${Math.round((Date.now() - started) / 1000)} s  ${text}`);
+async function until(what, ready, seconds = 120) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 500))) if (await ready()) return say(what);
+  throw new Error(`Not in time: ${what}`);
+}
+
+const pack = json(path.join(here, 'package.json')), requests = [];
+const server = createServer((request, response) => {
+  const file = at('site', path.basename(request.url));
+  requests.push(path.basename(request.url));
+  if (!existsSync(file)) return response.writeHead(404).end();
+  response.writeHead(200, { 'Content-Length': statSync(file).size });
+  createReadStream(file).pipe(response);
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const site = `http://127.0.0.1:${server.address().port}/`;
+
+/** What the launcher will find: the new version here, or whatever the website has. */
+async function offer() {
+  if (live) return (await (await fetch(json(path.join(here, 'releases.json'))[OWN][0])).json()).version;
+  const name = readdirSync(path.join(here, 'release')).find(file => file.startsWith('Kakunouko-Launcher-') && file.endsWith(suffix) && file.includes(pack.version));
+  cpSync(path.join(here, 'release', name), at('site', name));
+  const files = JSON.parse(execFileSync('go', ['run', './cmd/kakunouko-release', 'installers', `${target}=${at('site', name)}`], { cwd: path.dirname(here), encoding: 'utf8' }));
+  files[target].urls = [site + name];
+  writeFileSync(at('site/release.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: OWN, channel: 'site', version: pack.version,
+    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '测试', en: 'Test' }, files, notices: [] }));
+  return pack.version;
+}
+
+/** The same code with an older number. Its addresses are inside the package. */
+function buildOld() {
+  writeFileSync(at('releases.json'), live ? readFileSync(path.join(here, 'releases.json')) : JSON.stringify({ [OWN]: [site + 'release.json'] }));
+  const extraResources = pack.build.extraResources.map(row => (row.to === 'releases.json' ? { ...row, from: at('releases.json') } : row));
+  writeFileSync(at('build.json'), JSON.stringify({ ...pack.build, extraResources, compression: 'store', directories: { output: at('old') }, extraMetadata: { version: OLD },
+    linux: { ...pack.build.linux, target: [{ target: 'AppImage', arch: ['x64'] }] } }));
+  execFileSync(process.execPath, [createRequire(import.meta.url).resolve('electron-builder/cli.js'), '--publish', 'never', '--project', here, '--config', at('build.json')], { stdio: 'inherit' });
+  return at('old', readdirSync(at('old')).find(file => file.endsWith(suffix)));
+}
+
+/** Installs like a user does, in a folder with a space. Returns the program. */
+function install(installer, name, program) {
+  const folder = at('apps', name);
+  if (windows) {
+    execFileSync(installer, ['/S', `/D=${folder}`], { windowsVerbatimArguments: true }); // NSIS takes the rest of the line as it is.
+    return path.join(folder, program);
+  }
+  mkdirSync(folder);
+  const file = path.join(folder, name.replaceAll(' ', '-') + suffix);
+  cpSync(installer, file);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+/** The processes that this test started, also those that an update started, by their program. */
+const ours = () => readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(Number)
+  .filter(pid => { try { return readlinkSync(`/proc/${pid}/exe`).startsWith(temp + path.sep); } catch { return false; } });
+/** One process or more for each launcher with a window. */
+function running() {
+  if (windows) return [...execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', `IMAGENAME eq ${OWN}.exe`], { encoding: 'utf8' }).matchAll(/^"[^"]+","(\d+)"/gm)].map(match => Number(match[1]));
+  return ours().filter(pid => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('--type=renderer'); } catch { return false; } });
+}
+
+/** Stops what the test started, also what an update started again. */
+function stopAll() {
+  if (windows) {
+    for (const name of [`${OWN}.exe`, 'Tape Deck.exe', 'kakunouko.exe']) try { execFileSync('taskkill', ['/F', '/T', '/IM', name], { stdio: 'ignore' }); } catch { /* It does not run. */ }
+    return;
+  }
+  for (const pid of ours()) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
+}
+
+async function open(program) {
+  const app = await electron.launch({ executablePath: program, args: windows ? [] : ['--no-sandbox', '--ozone-platform=x11'], env, timeout: 60_000 });
+  const page = await app.firstWindow();
+  await page.getByRole('navigation').waitFor();
+  return { app, page };
+}
+
+const DOWNLOAD = /^(下载更新|Download)/, INSTALL = /^(重启并安装|Restart and install)$/;
+try {
+  const version = await offer();
+  say(`offered: ${version}`);
+  const launcher = install(buildOld(), 'My Launcher', `${OWN}.exe`);
+  say(`installed ${OLD}`);
+  const { page } = await open(launcher);
+  const before = statSync(launcher).mtimeMs;
+  await page.getByRole('button', { name: DOWNLOAD }).click({ timeout: 60_000 });
+  await page.getByRole('button', { name: INSTALL }).waitFor({ timeout: 300_000 });
+  say('downloaded and checked');
+  await page.screenshot({ path: path.join(shots, `real-update-${process.platform}.png`) });
+  const old = running();
+  expect(old.length).toBeGreaterThan(0);
+  await page.getByRole('button', { name: INSTALL }).click().catch(() => {}); // The page may be gone before the click has an answer.
+  await until('the launcher was replaced', () => existsSync(launcher) && statSync(launcher).mtimeMs !== before);
+  await until('the new version runs', () => { const now = running(); return now.length > 0 && !now.some(pid => old.includes(pid)); });
+  // The number is in the package as text.
+  const inside = windows ? path.join(path.dirname(launcher), 'resources/app.asar') : null;
+  if (inside) expect(readFileSync(inside).includes(`"version": "${version}"`)).toBe(true);
+  else if (!live) expect(readFileSync(launcher).equals(readFileSync(at('site', readdirSync(at('site')).find(file => file.endsWith(suffix)))))).toBe(true);
+  stopAll();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+
+  if (live) {
+    const [tag, start] = TAPE_DECK, name = start + (windows ? 'win-x64.exe' : 'linux-x86_64.AppImage');
+    const answer = await fetch(`https://github.com/SlassGear/tape-deck/releases/download/${tag}/${name}`);
+    expect(answer.ok).toBe(true);
+    await pipeline(Readable.fromWeb(answer.body), createWriteStream(at(name)));
+    const program = install(at(name), 'My Tape Deck', 'Tape Deck.exe'), entry = at('shared/apps/tape-deck.json');
+    spawn(program, windows ? [] : ['--no-sandbox', '--ozone-platform=x11'], { env, detached: true, stdio: 'ignore' }).unref();
+    await until('Tape Deck was opened once', () => existsSync(entry));
+    const had = json(entry).version, wanted = (await (await fetch(json(path.join(here, 'releases.json'))['tape-deck'][0])).json()).version;
+    expect(had).not.toBe(wanted);
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    stopAll();
+    const again = await open(launcher), row = again.page.getByRole('listitem', { name: 'Tape Deck' });
+    await expect(row).toContainText(wanted, { timeout: 60_000 });
+    await row.getByRole('button', { name: /^(管理|Manage)$/ }).click();
+    await again.page.getByRole('button', { name: DOWNLOAD }).click();
+    await again.page.getByRole('button', { name: INSTALL }).click({ timeout: 600_000 });
+    await until(`Tape Deck went from ${had} to ${wanted}`, () => json(entry).version === wanted);
+    await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
+  }
+  say('done');
+} finally {
+  stopAll();
+  server.close();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+}
+process.exit(0);

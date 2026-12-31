@@ -40,7 +40,7 @@ async function install(tool, file, sha512) {
 
 /**
  * `find(app)` is the tool as registered now, `call` a call to its kakunouko, `hold(app, action)`
- * keeps that open meanwhile, `releases` is what releases.json says, `after(app)` runs once a
+ * keeps that open meanwhile, `releases` has the addresses of release records by app, `after(app)` runs once a
  * tool was replaced.
  */
 class Updates {
@@ -50,11 +50,8 @@ class Updates {
     this.versions = new Map(); // What was installed here, until the tool says so itself.
   }
 
-  /** Addresses and keys are built in. Without them there is nothing to ask. */
-  active(app) {
-    const row = this.releases[app];
-    return !!row && row.releaseUrls?.length > 0 && row.downloadBases?.length > 0 && Object.keys(row.keys ?? {}).length > 0;
-  }
+  /** The addresses are built in. Without one there is nothing to ask. */
+  active(app) { return this.releases[app]?.length > 0; }
 
   version(app) {
     const registered = this.find(app)?.version ?? '';
@@ -66,12 +63,10 @@ class Updates {
   #get(app) {
     let updater = this.all.get(app);
     if (updater) return updater;
-    const { releaseUrls = [], downloadBases = [], keys = {} } = this.releases[app] ?? {};
     const kit = { info: { app }, call: (method, params) => this.call(app, method, params), close: async () => {} };
     const self = app === this.own.app;
     updater = this.createUpdater({
-      // A kept installer is used without a download, but the updater only looks for it on behalf of an address.
-      kit, channel: 'site', releaseUrls, downloadBases: downloadBases.length ? downloadBases : ['https://kept.invalid/'], keys,
+      kit, channel: 'site', releaseUrls: this.releases[app] ?? [],
       busy: async () => {
         if (self) return this.tasks.active().some(t => t.app !== app || t.name !== 'install-update') ? 'task' : null;
         const tool = this.find(app);

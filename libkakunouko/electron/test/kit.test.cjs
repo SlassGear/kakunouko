@@ -31,6 +31,6 @@ test('calls, errors, cancelling and closing', async () => {
 });
 
 test('opening fails with a reason', async () => {
-  await assert.rejects(open('release-payload.json'), { key: 'lock.invalid' });
+  await assert.rejects(open('release.json'), { key: 'lock.invalid' });
   await assert.rejects(Kit.open({ program: path.join(temp, 'none'), lock: 'x', version: '1' }), { key: 'kit.gone' });
 });

@@ -16,14 +16,14 @@ app.whenReady().then(async () => {
   // As a visitor, so what the tool said about itself stays as it is.
   const kit = await Kit.open({ program: test.program, lock: test.lock, version: '' });
   let version = '1.0.0', refuse = true, busy = async () => null, before = null;
-  const create = base => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + 'latest.json'], keys: test.keys, downloadBases: [base],
+  const create = record => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + record], stallSeconds: 1,
     busy: () => busy(), shutdown: async () => {},
     managed: {
       version: () => version, path: () => test.installed, target: 'linux-x64-appimage',
       install: async (file, sha512, still) => {
         if (before) await before();
         if (!await still()) return false;
-        if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what was signed');
+        if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what the record says');
         if (refuse) throw Object.assign(new Error('refused'), { key: 'file.denied' });
         copyFileSync(file, test.installed);
         version = /-([\d.]+)\.AppImage$/.exec(path.basename(file))[1];
@@ -32,14 +32,14 @@ app.whenReady().then(async () => {
   const listen = u => u.onChange(s => { if (s.state !== 'downloading') say(s.state + (s.key ? ` ${s.key}` : '')); });
 
   say('-- a server that sends something else');
-  const other = create(test.site + 'changed/');
+  const other = create('changed.json');
   listen(other);
   await other.check();
   await other.download();
   await other.installAndRestart().catch(error => say(error.message));
 
   say('-- update and go back');
-  const updater = create(test.site);
+  const updater = create('latest.json');
   listen(updater);
   const update = async () => { await updater.check(); await updater.download(); await updater.installAndRestart(); };
   await update();

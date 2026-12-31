@@ -19,25 +19,30 @@ const target = 'linux-x64-appimage', files = {};
 for (const version of ['1.0.0', '1.1.0']) {
   const name = `Tool-${version}.AppImage`;
   writeFileSync(at('site', name), `tool ${version}`);
-  files[version] = JSON.parse(run(at('kakunouko-release' + exe), ['installers', `${target}=${at('site', name)}`]));
+  files[version] = JSON.parse(run(at('kakunouko-release' + exe), ['installers', `${target}=${at('site', name)}`]))[target];
 }
-const key = run(at('kakunouko-release' + exe), ['keygen', at('key')]).trim();
 const text = { 'zh-CN': '测试', en: 'test' };
-writeFileSync(at('payload.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', sequence: 1,
-  version: '1.1.0', published_at: '2026-01-01T00:00:00Z', notes: text, files: files['1.1.0'], notices: [], previous: { version: '1.0.0', files: files['1.0.0'] } }));
-run(at('kakunouko-release' + exe), ['sign', at('payload.json'), at('site/latest.json'), `main=${at('key')}`]);
 
 const requests = [];
 const server = createServer((request, response) => {
   const file = at('site', path.basename(request.url));
+  if (request.url.startsWith('/silent/')) return;
   if (request.url.startsWith('/changed/')) return response.end(readFileSync(file).reverse()); // The size is right.
   requests.push(path.basename(request.url));
   if (!existsSync(file)) return response.writeHead(404).end();
   response.end(readFileSync(file));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const site = `http://127.0.0.1:${server.address().port}/`;
+const record = (name, folders) => {
+  const at1 = version => ({ [target]: { ...files[version], urls: folders.map(folder => site + folder + files[version].name) } });
+  writeFileSync(at('site', name), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', version: '1.1.0',
+    published_at: '2026-01-01T00:00:00Z', notes: text, files: at1('1.1.0'), notices: [], previous: { version: '1.0.0', files: at1('1.0.0') } }));
+};
+record('changed.json', ['changed/']);
+record('latest.json', ['silent/', 'changed/', '']); // Only the last one sends what the record says.
 writeFileSync(at('test.json'), JSON.stringify({ log: at('log.txt'), program: at('kakunouko' + exe), lock: path.join(root, 'examples/rift-frame.components.json'),
-  site: `http://127.0.0.1:${server.address().port}/`, keys: { main: key }, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
+  site, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
 
 const electron = createRequire(import.meta.url)('electron');
 const child = spawn(electron, [path.join(here, 'managed/main.cjs'), ...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=x11'] : [])],
