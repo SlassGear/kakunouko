@@ -30,7 +30,7 @@ export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: s
 
 export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; apps: Record<string, string>; opener: Opener }) {
   const { t, locale } = x;
-  const { env, problem, retry } = useEnvironmentOf(tool, true);
+  const { env, problem, retry } = useEnvironmentOf(tool, Boolean(tool.lock));
   const entry = entryOf(tool.app), hangar = useHangar(), starting = opener.opening.has(tool.app);
   return <div>
     <header style={colourOf(tool.app)} className={`mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 ${hangar
@@ -48,10 +48,10 @@ export function ToolPage({ tool, apps, opener, ...x }: Shared & { tool: Tool; ap
       </div>
     </header>
     <UpdatePart app={tool.app} version={tool.version} page={entry?.page ?? ''} note={t(entry?.paused ? 'pausedNote' : 'noUpdates')} {...x} />
-    {entry?.offline && <Section title={t('offlineDownload')} note={t('offlineFor', { version: tool.version })}>
+    {entry?.offline && tool.lock && <Section title={t('offlineDownload')} note={t('offlineFor', { version: tool.version })}>
       <div><Button onClick={() => ask(host.page(pageOf(entry.offline!, locale)))}>{t('openDownloads')}<ArrowUpRight className="size-3.5" aria-hidden /></Button></div>
     </Section>}
-    {problem ? <Trouble problem={problem} locale={locale}><Button onClick={retry}>{t('retry')}</Button></Trouble>
+    {!tool.lock ? <Section title={t('content')}><p className="text-muted-foreground">{t('ownContent')}</p></Section> : problem ? <Trouble problem={problem} locale={locale}><Button onClick={retry}>{t('retry')}</Button></Trouble>
       : env && <EnvironmentPage key={tool.version} env={env} locale={locale} apps={apps} sections={['components', 'bundle', 'checkup']} layout="cards" />}
   </div>;
 }

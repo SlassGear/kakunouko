@@ -1,6 +1,6 @@
-// Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, updates
-// itself to the one in release/. With --live it takes what the website offers, and then updates an older
-// Tape Deck too. On Windows this installs into the current user's account, so it is for CI.
+// Real installers, unlike the end-to-end tests: an older launcher, installed as a user does it, installs a tool
+// and updates itself to the one in release/. With --live it takes what the website offers, then updates an older
+// Tape Deck and installs Rift Frame. On Windows this installs into the current user's account, so it is for CI.
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -48,21 +48,25 @@ async function offer() {
   if (live) return (await (await fetch(json(path.join(here, 'releases.json'))[OWN][0])).json()).version;
   const name = readdirSync(path.join(here, 'release')).find(file => file.startsWith('Kakunouko-Launcher-') && file.endsWith(suffix) && file.includes(pack.version));
   cpSync(path.join(here, 'release', name), at('site', name));
-  const files = JSON.parse(execFileSync('go', ['run', './cmd/kakunouko-release', 'installers', `${target}=${at('site', name)}`], { cwd: path.dirname(here), encoding: 'utf8' }));
-  files[target].urls = [site + name];
-  writeFileSync(at('site/release.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: OWN, channel: 'site', version: pack.version,
-    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '测试', en: 'Test' }, files, notices: [] }));
+  record('release.json', OWN, name, pack.version);
   return pack.version;
 }
 
-/** The same code with an older number. Its addresses are inside the package. */
-function buildOld() {
-  writeFileSync(at('releases.json'), live ? readFileSync(path.join(here, 'releases.json')) : JSON.stringify({ [OWN]: [site + 'release.json'] }));
+function record(to, app, name, version) {
+  const files = JSON.parse(execFileSync('go', ['run', './cmd/kakunouko-release', 'installers', `${target}=${at('site', name)}`], { cwd: path.dirname(here), encoding: 'utf8' }));
+  files[target].urls = [site + name];
+  writeFileSync(at('site', to), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version,
+    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '测试', en: 'Test' }, files, notices: [] }));
+}
+
+/** The same code with an older number, or in the clothes of a tool. Its addresses are inside the package. */
+function build(folder, version, more = {}) {
+  writeFileSync(at('releases.json'), live ? readFileSync(path.join(here, 'releases.json')) : JSON.stringify({ [OWN]: [site + 'release.json'], 'tape-deck': [site + 'tool.json'] }));
   const extraResources = pack.build.extraResources.map(row => (row.to === 'releases.json' ? { ...row, from: at('releases.json') } : row));
-  writeFileSync(at('build.json'), JSON.stringify({ ...pack.build, extraResources, compression: 'store', directories: { output: at('old') }, extraMetadata: { version: OLD },
+  writeFileSync(at('build.json'), JSON.stringify({ ...pack.build, ...more, extraResources, compression: 'store', directories: { output: at(folder) }, extraMetadata: { version },
     linux: { ...pack.build.linux, target: [{ target: 'AppImage', arch: ['x64'] }] } }));
   execFileSync(process.execPath, [createRequire(import.meta.url).resolve('electron-builder/cli.js'), '--publish', 'never', '--project', here, '--config', at('build.json')], { stdio: 'inherit' });
-  return at('old', readdirSync(at('old')).find(file => file.endsWith(suffix)));
+  return at(folder, readdirSync(at(folder)).find(file => file.endsWith(suffix)));
 }
 
 /** Installs like a user does, in a folder with a space. Returns the program. */
@@ -91,10 +95,11 @@ function running() {
 /** Stops what the test started, also what an update started again. */
 function stopAll() {
   if (windows) {
-    for (const name of [`${OWN}.exe`, 'Tape Deck.exe', 'kakunouko.exe']) try { execFileSync('taskkill', ['/F', '/T', '/IM', name], { stdio: 'ignore' }); } catch { /* It does not run. */ }
+    for (const name of [`${OWN}.exe`, 'Tape Deck.exe', 'Rift Frame.exe', 'kakunouko.exe']) try { execFileSync('taskkill', ['/F', '/T', '/IM', name], { stdio: 'ignore' }); } catch { /* It does not run. */ }
     return;
   }
   for (const pid of ours()) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
+  for (const name of readdirSync(at('t')).filter(name => name.startsWith('.mount_'))) try { execFileSync('fusermount', ['-u', '-z', at('t', name)], { stdio: 'ignore' }); } catch { /* It ended itself. */ }
 }
 
 async function open(program) {
@@ -104,12 +109,46 @@ async function open(program) {
   return { app, page };
 }
 
+const INSTALLED = /^(打开|Open)$/;
+/** Installs a tool with the launcher, where it goes by itself. Returns the program. */
+async function installFrom(page, name) {
+  const list = page.getByRole('listitem', { name });
+  await list.getByRole('button', { name: /^(安装|Install)$/ }).click({ timeout: 60_000 });
+  await page.getByRole('button', { name: /^(安装|Install) \(/ }).click({ timeout: 60_000 });
+  await page.getByRole('button', { name: INSTALLED }).waitFor({ timeout: 600_000 });
+  const program = windows ? path.join(process.env.LOCALAPPDATA, 'Programs', name, `${name}.exe`) : at('home/Applications', name.replaceAll(' ', '-') + suffix);
+  expect(existsSync(program)).toBe(true);
+  await page.screenshot({ path: path.join(shots, `real-install-${name.toLowerCase().replaceAll(' ', '-')}-${process.platform}.png`) });
+  say(`${name} was installed`);
+  return program;
+}
+
 const DOWNLOAD = /^(下载更新|Download)/, INSTALL = /^(重启并安装|Restart and install)$/;
 try {
   const version = await offer();
   say(`offered: ${version}`);
-  const launcher = install(buildOld(), 'My Launcher', `${OWN}.exe`);
+  if (!live) { // Before the other build, which may reuse nothing of this one.
+    const tool = build('tool', '9.0.0', { appId: 'io.github.slassgear.tape-deck', productName: 'Tape Deck', artifactName: 'Tool-${version}.${ext}', win: { ...pack.build.win, executableName: 'Tape Deck' } });
+    cpSync(tool, at('site', path.basename(tool)));
+    record('tool.json', 'tape-deck', path.basename(tool), '9.0.0');
+  }
+  const launcher = install(build('old', OLD), 'My Launcher', `${OWN}.exe`);
   say(`installed ${OLD}`);
+  if (!live) {
+    const first = await open(launcher), userData = await first.app.evaluate(({ app }) => app.getPath('userData'));
+    const program = await installFrom(first.page, 'Tape Deck');
+    if (!windows) expect(readFileSync(program).equals(readFileSync(at('site/Tool-9.0.0.AppImage')))).toBe(true);
+    stopAll();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (windows) rmSync(path.join(userData, 'installed.json')); // Windows itself knows of it.
+    const again = await open(launcher);
+    await again.page.getByRole('listitem', { name: 'Tape Deck' }).getByRole('button', { name: /^(管理|Manage)$/ }).click({ timeout: 60_000 });
+    await expect(again.page.getByRole('main')).toContainText('9.0.0');
+    await expect(again.page.getByRole('main')).toContainText(program);
+    say('it is still known');
+    stopAll();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
   const { page } = await open(launcher);
   const before = statSync(launcher).mtimeMs;
   await page.getByRole('button', { name: DOWNLOAD }).click({ timeout: 60_000 });
@@ -147,6 +186,12 @@ try {
     await again.page.getByRole('button', { name: INSTALL }).click({ timeout: 600_000 });
     await until(`Tape Deck went from ${had} to ${wanted}`, () => json(entry).version === wanted);
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
+    await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();
+    await installFrom(again.page, 'Rift Frame');
+    if (windows) { // An AppImage would need another setting to run in a container.
+      await again.page.getByRole('button', { name: INSTALLED }).click();
+      await until('Rift Frame runs', () => execFileSync('tasklist', ['/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq Rift Frame.exe'], { encoding: 'utf8' }).includes('Rift Frame.exe'));
+    }
   }
   say('done');
 } finally {

@@ -1,10 +1,13 @@
-// Updates of the tools and of the launcher itself, all through the kit's updater.
+// Installing tools, and updates of them and of the launcher itself, all through the kit's updater.
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const { ALONE } = require('./sessions.cjs');
 const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
+
+const NOTHING = '0.0.0'; // Older than every release.
+const TARGET = process.arch !== 'x64' ? '' : { win32: 'windows-x64-nsis', linux: 'linux-x64-appimage' }[process.platform] ?? '';
 
 async function sha512Of(file) {
   const hash = createHash('sha512');
@@ -40,36 +43,32 @@ async function install(tool, file, sha512) {
 
 /**
  * `find(app)` is the tool as registered now, `call` a call to its kakunouko, `hold(app, action)`
- * keeps that open meanwhile, `releases` has the addresses of release records by app, `after(app)` runs once a
- * tool was replaced.
+ * keeps that open meanwhile, `releases` has the addresses of release records by app, `setUp(app, file, sha512)`
+ * installs a tool that is not there yet and resolves to its path, `installed(app, {path, version})` keeps what was
+ * installed until the tool says so itself, `after(app)` runs once a tool was replaced.
  */
 class Updates {
-  constructor({ createUpdater, tasks, call, hold, find, releases, changed, after, own }) {
-    Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, after, own });
+  constructor({ createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own }) {
+    Object.assign(this, { createUpdater, tasks, call, hold, find, releases, changed, setUp, installed, after, own });
     tasks.on('cancel', task => this.changed(task.app)); // One that waits is not in the list of its tool any more.
     this.all = new Map();
     this.queued = new Map(); // The version that waits for its turn in the list of tasks.
-    this.versions = new Map(); // What was installed here, until the tool says so itself.
   }
 
   /** The addresses are built in. Without one there is nothing to ask. */
   active(app) { return this.releases[app]?.length > 0; }
 
-  version(app) {
-    const registered = this.find(app)?.version ?? '';
-    const here = this.versions.get(app);
-    if (here && here.before !== registered) this.versions.delete(app);
-    return this.versions.get(app)?.version ?? registered;
-  }
-
   #get(app) {
+    const fresh = app !== this.own.app && !this.find(app);
     let updater = this.all.get(app);
-    if (updater) return updater;
+    // A tool that came or went is asked about anew, but not while something is done with it.
+    if (updater && (updater.fresh === fresh || this.tasks.active(app).length)) return updater;
     const kit = { info: { app }, call: (method, params) => this.call(app, method, params), close: async () => {} };
     const self = app === this.own.app;
     updater = this.createUpdater({
       kit, channel: 'site', releaseUrls: this.releases[app] ?? [],
       busy: async () => {
+        if (fresh) return null; // Nobody can use it yet.
         if (self) return this.tasks.active().some(t => t.app !== app || t.name !== 'install-update') ? 'task' : null;
         const tool = this.find(app);
         if (!tool) throw problem('tool.unknown', `${app} is not installed any more`);
@@ -77,20 +76,29 @@ class Updates {
         return await isRunning(tool.path) ? 'tool-open' : null;
       },
       shutdown: self ? this.own.shutdown : async () => {},
-      managed: self ? undefined : {
-        version: () => this.version(app),
+      managed: self ? undefined : fresh ? {
+        version: () => NOTHING,
+        target: TARGET,
+        path: () => '',
+        install: async (file, sha512) => {
+          const { version } = updater.state;
+          await this.installed(app, { path: await this.setUp(app, file, sha512), version });
+        },
+      } : {
+        version: () => this.find(app)?.version ?? '',
         target: targetOf(this.find(app).path),
         path: () => this.find(app)?.path ?? '',
         install: async (file, sha512, still) => {
           const tool = this.find(app), { version } = updater.state;
           // Holding may have waited for a whole move.
           if (await this.hold(app, async () => await still() && (await install(tool, file, sha512), true)) === false) return false;
-          this.versions.set(app, { version, before: tool.version });
+          await this.installed(app, { path: tool.path, version });
           await this.after(app);
           return undefined;
         },
       },
     });
+    updater.fresh = fresh;
     updater.onChange(() => this.changed(app));
     this.all.set(app, updater);
     return updater;
@@ -98,7 +106,7 @@ class Updates {
 
   async get(app) {
     const updater = this.#get(app);
-    const previous = await updater.previous().catch(() => null), version = this.queued.get(app);
+    const previous = updater.fresh ? null : await updater.previous().catch(() => null), version = this.queued.get(app);
     return { active: this.active(app), state: version !== undefined && this.#fetching(app)?.state === 'queued' ? { state: 'queued', version } : updater.state, notices: updater.notices, previous };
   }
 
@@ -107,22 +115,24 @@ class Updates {
     return this.active(app) ? this.#get(app).check({ maxAgeSeconds }) : undefined;
   }
 
-  #fetching(app) { return this.tasks.active(app).find(t => t.name === 'update' && !t.stopping); }
+  #fetching(app) { return this.tasks.active(app).find(t => ['update', 'setup'].includes(t.name) && !t.stopping); }
 
-  async #fetch(app, version, start) {
+  async #fetch(app, name, version, start) {
     const updater = this.#get(app);
     if (this.#fetching(app)) return undefined; // A second click.
     this.queued.set(app, version);
-    const done = this.tasks.run({ app, name: 'update' }, async (signal, progress) => {
+    const done = this.tasks.run({ app, name }, async (signal, progress) => {
       this.changed(app);
       signal.addEventListener('abort', () => updater.cancel(), { once: true });
-      const stop = updater.onChange(s => s.state === 'downloading' &&
-        progress({ stage: 'download', bytes_done: s.percent, bytes_total: 100, rate: s.rate, percent: s.percent }));
+      const stop = updater.onChange(s => {
+        if (s.state === 'downloading') progress({ stage: 'download', bytes_done: s.percent, bytes_total: 100, rate: s.rate, percent: s.percent });
+        if (s.state === 'installing') progress({ stage: 'setup', bytes_done: 0, bytes_total: 0, rate: 0 });
+      });
       try {
         // Nobody may move the folder that the installer goes to.
-        const state = await this.hold(app, () => start(updater));
-        if (state.state === 'failed') throw problem(state.key, state.detail, state.values);
-        if (state.state !== 'ready') throw problem('cancelled', 'cancelled');
+        const state = await this.hold(app, () => start(updater, signal));
+        if (state.state === 'failed') throw problem(name === 'setup' && state.key === 'update.failed' ? 'install.incomplete' : state.key, state.detail, state.values);
+        if (state.state !== 'ready' || (signal.aborted && name === 'setup' && !this.find(app))) throw problem('cancelled', 'cancelled');
       } finally {
         stop();
       }
@@ -131,14 +141,27 @@ class Updates {
     return done.finally(() => this.changed(app));
   }
 
-  download(app) { return this.#fetch(app, this.#get(app).state.version ?? '', updater => updater.download()); }
+  download(app) { return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download()); }
   async prepareGoBack(app) {
     const wanted = await this.#get(app).previous();
-    return this.#fetch(app, wanted?.version ?? '', updater => updater.prepareGoBack());
+    return this.#fetch(app, 'update', wanted?.version ?? '', updater => updater.prepareGoBack());
+  }
+
+  /** Downloads, checks and installs a tool that is not there yet, in one go. */
+  async install(app) {
+    if (!this.#get(app).fresh) return;
+    await this.#fetch(app, 'setup', this.#get(app).state.version ?? '', async (updater, signal) => {
+      if (this.find(app)) throw problem('cancelled', 'cancelled'); // It came in another way meanwhile.
+      const state = await updater.download();
+      if (state.state !== 'ready' || signal.aborted) return state;
+      await updater.installAndRestart();
+      return updater.state.state === 'idle' ? { state: 'ready' } : updater.state;
+    });
+    this.check(app)?.catch(() => {}); // Now as an installed tool.
   }
 
   cancel(app) {
-    const mine = this.tasks.active(app).filter(t => ['update', 'install-update'].includes(t.name));
+    const mine = this.tasks.active(app).filter(t => ['update', 'setup', 'install-update'].includes(t.name));
     for (const task of mine) this.tasks.cancel(task.id);
   }
 
@@ -166,4 +189,4 @@ class Updates {
   }
 }
 
-module.exports = { Updates, install };
+module.exports = { Updates, install, TARGET };

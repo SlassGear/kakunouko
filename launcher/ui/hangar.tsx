@@ -45,8 +45,8 @@ export function Rail({ page, active, go, search, settings, t }: NavigationProps)
   </aside>;
 }
 
-export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale }: Shared & {
-  views: View[]; chosen: string; onChoose(app: string): void; opener: Opener; manage(app: string): void;
+export function HangarHome({ views, installable, setups, chosen, onChoose, opener, manage, t, locale }: Shared & {
+  views: View[]; installable: string[]; setups: string[]; chosen: string; onChoose(app: string): void; opener: Opener; manage(app: string): void;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState<string | null>(null);
@@ -89,8 +89,9 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
             <Button variant="default" size="lg" disabled={!view.tool.connected || starting} onClick={() => opener.open(chosen)}><Play className="fill-current" aria-hidden />{t(starting ? 'opening' : 'open')}</Button>
             <Button variant="secondary" size="lg" data-manage={chosen} onClick={() => manage(chosen)}>{t('details')}</Button>
           </> : entry && <>
+            {installable.includes(chosen) && <Button variant="default" size="lg" data-manage={chosen} onClick={() => manage(chosen)}>{t(setups.includes(chosen) ? 'installing' : 'install')}</Button>}
             {entry.open && <Button variant="default" size="lg" onClick={() => site(entry.open!)}>{t('openWeb')}<ArrowUpRight aria-hidden /></Button>}
-            <Button variant={entry.open ? 'secondary' : 'default'} size="lg" onClick={() => site(entry.page)}>{t('site')}<ArrowUpRight aria-hidden /></Button>
+            <Button variant={entry.open || installable.includes(chosen) ? 'secondary' : 'default'} size="lg" onClick={() => site(entry.page)}>{t('site')}<ArrowUpRight aria-hidden /></Button>
             {entry.offline && <Button variant="secondary" size="lg" onClick={() => site(entry.offline!)}>{t('offline')}<ArrowUpRight aria-hidden /></Button>}
           </>}
         </div>

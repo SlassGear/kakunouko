@@ -28,6 +28,18 @@ function awayDisk(program, bases = ['/mnt', '/media', '/run/media'], user = os.u
   }
 }
 
+/** Whether a missing program was uninstalled, and is not on a disk that is away. */
+const isGone = (program, away) => fs.existsSync(path.dirname(path.dirname(program))) && !away(program);
+
+/** The version that a tool named last, also when it is not there any more. */
+function versionIn(root, app) {
+  try {
+    return String(JSON.parse(fs.readFileSync(path.join(root, 'apps', `${app}.json`), 'utf8')).versions?.[0]?.version ?? '');
+  } catch {
+    return '';
+  }
+}
+
 /** An uninstalled tool is left out; one on a disk that is not connected is not. */
 function listTools(root, away = awayDisk) {
   let names = [];
@@ -46,7 +58,7 @@ function listTools(root, away = awayDisk) {
     }
     if (row?.app !== name.slice(0, -5) || typeof row.path !== 'string' || !path.isAbsolute(row.path) || typeof row.lock !== 'string') continue;
     const connected = fs.existsSync(row.path);
-    if (!connected && fs.existsSync(path.dirname(path.dirname(row.path))) && !away(row.path)) continue;
+    if (!connected && isGone(row.path, away)) continue;
     tools.push({ app: row.app, version: String(row.versions?.[0]?.version ?? ''), path: row.path, lock: row.lock, connected });
   }
   return tools.sort((a, b) => a.app.localeCompare(b.app));
@@ -223,4 +235,4 @@ function cleanEnvironment(env = process.env) {
   return out;
 }
 
-module.exports = { problem, sharedRoot, awayDisk, listTools, lockOf, listsInReach, forgetLists, tidy, freshOf, featuresOf, listsAProgram, isRunning, repairClosed, targetOf, cleanEnvironment };
+module.exports = { problem, sharedRoot, awayDisk, isGone, versionIn, listTools, lockOf, listsInReach, forgetLists, tidy, freshOf, featuresOf, listsAProgram, isRunning, repairClosed, targetOf, cleanEnvironment };

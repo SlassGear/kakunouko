@@ -237,6 +237,82 @@ for (const theme of ['light', 'slassgear']) test(`update a tool that is open, an
   expect(run.errors).toEqual([]);
 });
 
+/** Where a new tool goes below `folder`. */
+const placed = (folder, name) => (process.platform === 'win32' ? path.join(folder, name, `${name}.exe`) : path.join(folder, `${name.replaceAll(' ', '-')}.AppImage`));
+
+for (const theme of ['light', 'slassgear']) test(`install a tool that is not there, and open it: ${theme}`, async () => {
+  it.setReleases({ 'tape-deck': release('tape-deck', ['changed/', '']), 'shot-rail': release('shot-rail') }); // The first address sends something else.
+  const folder = it.at('my tools'), program = placed(folder, 'Tape Deck');
+  mkdirSync(folder);
+  run = await it.start({ theme });
+  await expect(button('安装', await shown('Shot Rail'))).toHaveCount(0); // Under review.
+  await expect(button('安装', await shown('Rift Frame'))).toHaveCount(0); // Nobody offers it here.
+  await button('安装', await shown('Tape Deck')).click();
+  const part = region('安装'), place = part.getByRole('group', { name: '安装位置' });
+  await expect(part).toContainText('版本 1.1.0');
+  if (process.platform === 'linux') await expect(place).toContainText(placed(it.at('home/Applications'), 'Tape Deck'));
+  await run.answer(folder);
+  await button('更改', place).click();
+  await expect(place).toContainText(program);
+  await run.shot(`install-${theme}`);
+
+  it.slow = true;
+  const start = part.getByRole('button', { name: /^安装 \(/ });
+  await start.click();
+  await expect(run.page.getByTestId('task-strip')).toContainText('Tape Deck · 安装工具');
+  await button('取消', part).click();
+  await expect(start).toBeVisible();
+  it.slow = false;
+  expect(existsSync(program)).toBe(false);
+  await start.click();
+  await expect(run.page.getByRole('main')).toContainText(program); // Now the page of an installed tool.
+  await expect(button('打开')).toBeEnabled();
+  await expect(region('应用更新')).toContainText('当前版本 1.1.0');
+  await expect(region('应用更新')).toContainText('已是最新版本');
+  expect(readFileSync(program).equals(readFileSync(bin('tool-1.1.0')))).toBe(true);
+  await run.shot(`installed-${theme}`);
+
+  // It is still known after a restart, although it has never run.
+  await run.app.close();
+  run = await it.start({ theme });
+  const log = it.prepare(program, 'tape-deck', { engine: ['runtime-pack'] });
+  await button('打开', await shown('Tape Deck')).click();
+  await expect.poll(log).toContain('1.1.0 ');
+  await expect(await shown('Tape Deck')).toContainText('1 项未安装'); // From its own list, once it has named itself.
+  expect(run.errors).toEqual([]);
+
+  rmSync(process.platform === 'win32' ? path.dirname(program) : program, { recursive: true });
+  await run.app.close();
+  run = await it.start({ theme });
+  await expect(button('安装', await shown('Tape Deck'))).toBeVisible();
+});
+
+test('a tool is not installed from a wrong file, nor over something that is there', async () => {
+  it.setReleases({ 'tape-deck': release('tape-deck', ['changed/']), 'rift-frame': release('rift-frame') });
+  const folder = it.at('my tools'), taken = placed(folder, 'Rift Frame');
+  mkdirSync(path.dirname(taken), { recursive: true });
+  writeFileSync(taken, 'mine');
+  run = await it.start();
+  await run.answer(folder);
+  await button('安装', row('Tape Deck')).click();
+  await button('更改').click();
+  await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
+  await expect(region('安装').getByRole('alert')).toContainText('安装没有完成');
+  await expect(button('重新安装')).toBeVisible();
+  await run.shot('install-failed');
+  expect(existsSync(placed(folder, 'Tape Deck'))).toBe(false);
+  await button('返回').click();
+  await button('安装', row('Rift Frame')).click();
+  await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
+  await expect(region('安装').getByRole('alert')).toContainText('已经存在，没有改动它');
+  expect(readFileSync(taken, 'utf8')).toBe('mine');
+  await run.answer(it.at('other'));
+  await button('更改').click();
+  await button('重新安装').click();
+  await expect(run.page.getByRole('main')).toContainText('在工具自己的界面里安装和管理'); // This one has no list for the launcher.
+  expect(existsSync(placed(it.at('other'), 'Rift Frame'))).toBe(true);
+});
+
 test('go back to an installer that is still there, without any address', async () => {
   const rift = it.addTool('rift-frame', both, { version: '1.1.0' });
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
@@ -439,7 +515,7 @@ test('the hangar without tools, with the arrow keys, and what was opened last', 
   run = await it.start({ theme: 'slassgear' });
   const stage = name => run.page.getByRole('tabpanel', { name }), tile = name => run.page.getByRole('tab', { name });
   await expect(tile(/./)).toHaveCount(7);
-  await expect(stage('Rift Frame')).toContainText('工具打开过一次后会出现在这里');
+  await expect(stage('Rift Frame')).toContainText('就能在这里下载并安装');
   await run.shot('hangar-empty');
   await tile('Rift Frame').press('ArrowLeft');
   await expect(tile('Beat Cel')).toBeFocused();
@@ -605,6 +681,7 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
     it.addTool('shot-rail', { runtime: ['runtime-pack'], upscale: ['main'] });
     await it.useSite(rift.lock);
     await it.kakunouko(rift.lock, 'install');
+    it.setReleases({ 'tape-deck': release('tape-deck') });
     run = await it.start({ theme, locale });
     const zh = locale === 'zh-CN';
     for (const [width, height] of [[1120, 760], [760, 540]]) {
@@ -630,6 +707,10 @@ for (const [theme, locale] of [['light', 'zh-CN'], ['dark', 'en'], ['dark', 'zh-
       await picture('more');
       const short = await run.page.evaluate(() => [...document.querySelectorAll('li [title]')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.title));
       expect(short).toEqual([]);
+      await button(zh ? '安装' : 'Install', await shown('Tape Deck')).click();
+      await expect(region(zh ? '安装' : 'Install')).toContainText('1.1.0');
+      await picture('install');
+      await tab(zh ? '工具' : 'Tools').click();
       await button(zh ? '管理' : 'Manage', await shown('Rift Frame')).click();
       await expect(region(zh ? '网盘离线包' : 'Offline bundle download')).toContainText('1.0.0');
       await button(zh ? '打开下载页' : 'Open the download page').click();

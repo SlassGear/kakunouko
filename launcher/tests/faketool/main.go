@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -27,6 +29,15 @@ func main() {
 	if slices.Contains(os.Args, "/S") {
 		data, err := os.ReadFile(self)
 		check(err)
+		if at := slices.IndexFunc(os.Args, func(a string) bool { return strings.HasPrefix(a, "/D=") }); at > 0 {
+			// A first installation. NSIS takes the rest of the line, spaces and all.
+			folder := strings.TrimPrefix(strings.Join(os.Args[at:], " "), "/D=")
+			name := filepath.Base(folder) + ".exe"
+			check(os.MkdirAll(folder, 0o755))
+			check(os.WriteFile(filepath.Join(folder, name), data, 0o755))
+			check(os.WriteFile(filepath.Join(folder, "Uninstall "+name), nil, 0o644))
+			return
+		}
 		to := os.Getenv("FAKE_INSTALL_TO")
 		check(os.WriteFile(to, data, 0o755))
 		check(exec.Command(to).Start())

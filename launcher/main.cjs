@@ -6,7 +6,8 @@ const { Kit, createUpdater } = require('./kit/index.cjs');
 const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
-const { Updates } = require('./lib/updates.cjs');
+const { Installs, defaultFolder, programIn, setUp } = require('./lib/installs.cjs');
+const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
 // Not the name of the program `kakunouko`: on Windows the two must not meet in one folder.
@@ -34,9 +35,14 @@ const handle = (channel, action) => ipcMain.handle(channel, async (_event, ...ar
   }
 });
 
+const catalog = require('./catalog.json').tools;
+const entryOf = name => catalog.find(tool => tool.app === name);
+const installs = new Installs(path.join(app.getPath('userData'), 'installed.json'), root);
+const lookUp = () => installs.lookUp(catalog.filter(tool => tool.program).map(tool => tool.app), app.getPath('userData'));
+
 let tools = [];
 function readTools() {
-  const now = listTools(root);
+  const now = installs.merge(listTools(root), name => entryOf(name)?.lock);
   if (JSON.stringify(now) === JSON.stringify(tools)) return;
   tools = now;
   send('tools');
@@ -62,7 +68,7 @@ function lockForUpdates(name) {
 /** Where the release records are. A tool under review offers no downloads. */
 function releases() {
   const all = JSON.parse(fs.readFileSync((!app.isPackaged && process.env.KAKUNOUKO_LAUNCHER_RELEASES) || resource('releases.json'), 'utf8'));
-  for (const tool of require('./catalog.json').tools) if (tool.paused) delete all[tool.app];
+  for (const tool of catalog) if (tool.paused) delete all[tool.app];
   return all;
 }
 
@@ -74,6 +80,17 @@ const updates = new Updates({
   call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
   releases: releases(),
   changed: name => send('updates', name),
+  setUp: async (name, file, sha512) => {
+    const program = placeOf(name);
+    await setUp(program, file, sha512, install);
+    return program;
+  },
+  installed: async (name, row) => {
+    installs.add(name, row);
+    await lookUp();
+    readTools();
+    send('tools');
+  },
   after: async name => {
     await sessions.renew(name);
     if (process.platform !== 'win32') await start(find(name));
@@ -85,6 +102,10 @@ const updates = new Updates({
     app.releaseSingleInstanceLock(); // The new version may start before this one is gone, and must not take itself for a second window.
   } },
 });
+
+/** Tools that are not here and can be installed from here. */
+const installable = name => Boolean(TARGET && entryOf(name)?.program && updates.active(name) && !tools.some(t => t.app === name));
+const placeOf = name => programIn(settings.read().folder || defaultFolder(), entryOf(name).program);
 
 async function open(name) {
   const tool = find(name);
@@ -117,9 +138,11 @@ function watchTools() {
   fs.mkdirSync(folder, { recursive: true });
   let timer;
   const soon = () => { clearTimeout(timer); timer = setTimeout(readTools, 200); };
+  const again = () => lookUp().then(soon, soon);
   fs.watch(folder, soon).on('error', () => {});
-  app.on('browser-window-focus', soon); // An uninstalled tool leaves its entry unchanged.
+  app.on('browser-window-focus', again); // An uninstalled tool leaves its entry unchanged.
   readTools();
+  return lookUp().then(readTools);
 }
 
 const settings = new Settings(path.join(app.getPath('userData'), 'launcher.json'));
@@ -153,7 +176,16 @@ function serve() {
   });
   handle('tools', () => {
     const { opened } = settings.read();
-    return tools.map(tool => ({ ...tool, version: updates.version(tool.app), updates: updates.active(tool.app), opened: opened[tool.app] ?? null }));
+    return tools.map(tool => ({ ...tool, updates: updates.active(tool.app), opened: opened[tool.app] ?? null }));
+  });
+  handle('installable', () => catalog.map(tool => tool.app).filter(installable));
+  handle('place', async (name, choose) => {
+    if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
+    if (choose) {
+      const { filePaths } = await dialog.showOpenDialog(win, { defaultPath: settings.read().folder || undefined, properties: ['openDirectory', 'createDirectory'] });
+      if (filePaths[0]) settings.folder(filePaths[0]);
+    }
+    return placeOf(name);
   });
   handle('features', async (name, extract) => featuresOf(await lockFile(name, { extract: extract === true })));
   handle('open', open);
@@ -202,9 +234,9 @@ function serve() {
   tasks.on('change', () => send('tasks', tasks.toJSON()));
 
   handle('updates', (name, action) => {
-    if (name !== OWN) find(name);
+    if (name !== OWN && !installable(name)) find(name);
     if (action === 'get') return updates.get(name);
-    if (['check', 'download', 'cancel', 'installAndRestart', 'prepareGoBack'].includes(action)) {
+    if (['check', 'download', 'cancel', 'install', 'installAndRestart', 'prepareGoBack'].includes(action)) {
       const done = updates[action](name);
       done?.catch?.(() => {}); // The state and the list of tasks say it.
       return action === 'check' ? done?.then(() => {}) : undefined;
@@ -252,11 +284,12 @@ else {
   app.whenReady().then(() => {
     nativeTheme.themeSource = sourceOf(settings.read().theme);
     nativeTheme.on('updated', dress);
-    watchTools();
+    const known = watchTools();
     tidy(tools, locks());
     serve();
     createWindow();
-    for (const name of [OWN, ...tools.map(t => t.app)]) updates.check(name, FRESH)?.catch(() => {});
+    // Windows knows of tools that have not run since they were installed.
+    known.then(() => { for (const name of [OWN, ...tools.map(t => t.app)]) updates.check(name, FRESH)?.catch(() => {}); });
   });
   app.on('window-all-closed', async () => {
     for (const task of tasks.active()) tasks.cancel(task.id);
