@@ -62,7 +62,7 @@ function linksIn(folder) {
 }
 
 /** What Electron's package and its installer put next to a program on Windows, and what Windows itself adds. */
-const FOLDERS = ['resources', 'locales'], FILES = [/\.(dll|pak)$/, /^(icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|v8_context_snapshot\.bin|snapshot_blob\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/];
+const FOLDERS = ['resources', 'locales'], FILES = [/^uninstall .+\.exe$/, /\.(dll|pak)$/, /^(icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|v8_context_snapshot\.bin|snapshot_blob\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/];
 /** What somebody else put into the folder of a program, as songs, models or another tool. */
 function foreignIn(program) {
   const own = [path.basename(program), path.basename(uninstallerOf(program))].map(name => name.toLowerCase());

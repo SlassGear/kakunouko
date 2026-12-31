@@ -185,6 +185,7 @@ const table = {
   'error.install.unreachable': ['没能连上官网查找安装包。请检查网络后重试。', 'The website could not be reached to look up the installer. Check the network and try again.'],
   'error.install.denied': ['没有写入 {path} 的权限。请换一个安装位置。', 'You may not write to {path}. Choose another location.'],
   'error.install.taken': ['{path} 已经存在，没有改动它。请换一个安装位置，或先把它移走。', '{path} exists already and was left alone. Choose another location, or move it away first.'],
+  'error.install.nested': ['{path} 是另一个程序的文件夹，更新或卸载那个程序时会一起删除。请换一个安装位置。', '{path} is the folder of another program and is deleted when that one is updated or uninstalled. Choose another location.'],
   'error.install.failed': ['没能安装到 {path}。请换一个位置，或到官网下载安装包。', 'It could not be installed in {path}. Choose another location, or get the installer from the website.'],
   'error.tool.lockMissing': ['没有找到这个工具的内容清单。请先打开它一次。', 'The list of what this tool needs was not found. Open the tool once.'],
   'error.lock.invalid': ['读不懂这个工具的内容清单，格纳库可能需要更新。', 'The list of what this tool needs cannot be read. Kakunouko may need an update.'],

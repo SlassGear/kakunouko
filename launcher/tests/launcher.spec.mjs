@@ -371,6 +371,19 @@ test('an update that would delete what the user put next to the tool does not st
   expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
 });
 
+test('a tool is not installed into the folder of another one', async () => {
+  test.skip(process.platform !== 'win32', 'Elsewhere it is one file');
+  it.setReleases({ 'tape-deck': release('tape-deck') });
+  const rift = it.addTool('rift-frame', both);
+  run = await it.start();
+  await run.answer(rift.folder);
+  await button('安装', row('Tape Deck')).click();
+  await button('更改').click();
+  await region('安装').getByRole('button', { name: /^安装 \(/ }).click();
+  await expect(region('安装').getByRole('alert')).toContainText('另一个程序的文件夹');
+  expect(existsSync(placed(rift.folder, 'Tape Deck'))).toBe(false);
+});
+
 test('go back to an installer that is still there, without any address', async () => {
   const rift = it.addTool('rift-frame', both, { version: '1.1.0' });
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';

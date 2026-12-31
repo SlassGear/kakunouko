@@ -5,7 +5,7 @@ import { EnvironmentPage, UpdateNotice, type Problem } from '@slassgear/libkakun
 import { Button } from './components/button';
 import { focusQuietly, TooltipProvider } from './components/tooltip';
 import { Backdrop, HangarHome, Rail } from './hangar';
-import { ask, entries, host, OWN_PAGE, pageOf, sharedEnvironment, updatesOf, type Info, type Settings, type Task, type Tool } from './host';
+import { ask, entries, host, OWN_PAGE, pageOf, sharedEnvironment, type Info, type Settings, type Task, type Tool } from './host';
 import { InstallPage } from './install';
 import { nameOf } from './names';
 import { Hangar, Trouble } from './parts';
@@ -15,7 +15,7 @@ import { useOpener, useUsage, useViews } from './state';
 import { latestOf } from './status';
 import { isActive, TaskList, TaskStrip } from './tasks';
 import { translator } from './text';
-import { ToolPage } from './tools';
+import { ToolPage, useRefusals } from './tools';
 import { UninstallDialog, UninstalledNotice, useUninstaller } from './uninstall';
 import { UsageSummary } from './usage';
 import { Sidebar, Workbench } from './workbench';
@@ -94,6 +94,7 @@ function App({ start }: { start: Info }) {
   const over = tasks.filter(task => !isActive(task)).map(task => task.id).join(), active = tasks.filter(isActive).length;
   const views = useViews(tools ?? none, `${home} ${over}`);
   const usage = useUsage(info.own, over);
+  const own = useRefusals(info.own, pageOf(OWN_PAGE, locale));
   const opener = useOpener(), trouble = opener.problem ?? (dialog === 'settings' ? null : unsaved);
   const apps = Object.fromEntries([...entries.map(e => e.app), ...(tools ?? []).map(row => row.app)].map(app => [app, nameOf(app)]));
 
@@ -131,7 +132,8 @@ function App({ start }: { start: Info }) {
           <div className={stage ? 'flex min-h-full flex-col' : 'mx-auto max-w-4xl px-7 pt-6 pb-8 max-[900px]:px-5'}>
             {uninstaller.done && <div className={stage ? 'shrink-0 px-10 max-[900px]:px-6' : 'contents'}><UninstalledNotice uninstaller={uninstaller} onUsage={() => { go('shared'); settle(); }} onDismiss={settle} t={t} /></div>}
             <div className={`space-y-3 empty:hidden ${stage ? 'shrink-0 px-10 pb-2 max-[900px]:px-6' : 'mb-6'}`}>
-              <UpdateNotice updates={updatesOf(info.own, pageOf(OWN_PAGE, locale))} locale={locale} name={t('name')} />
+              <UpdateNotice updates={own.updates} locale={locale} name={t('name')} />
+              {own.refused && <Trouble problem={own.refused} locale={locale}><Button onClick={() => ask(host.reveal(info.own))}>{t('reveal')}</Button></Trouble>}
             </div>
             {page === 'tools' && tools && (tool ? <ToolPage key={tool.app} tool={tool} apps={apps} opener={opener} uninstall={() => uninstaller.ask(tool.app)} {...x} />
               : fresh ? <InstallPage key={fresh} app={fresh} windows={info.platform === 'win32'} {...x} />

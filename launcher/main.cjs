@@ -98,7 +98,7 @@ const updates = new Updates({
     if (process.platform !== 'win32') await start(find(name));
     send('tools');
   },
-  own: { app: OWN, shutdown: async () => {
+  own: { app: OWN, path: app.isPackaged ? app.getPath('exe') : '', shutdown: async () => {
     quitting = true;
     await sessions.closeAll();
     app.releaseSingleInstanceLock(); // The new version may start before this one is gone, and must not take itself for a second window.
@@ -310,7 +310,9 @@ function serve() {
       if (action === 'install') {
         if (removing.size) throw problem('tool.removing', 'A tool is being uninstalled'); // It could go into that folder.
         if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
-        mustBeFree(placeOf(name)); // Before a long download.
+        const place = placeOf(name), around = [app.getPath('exe'), ...tools.map(tool => tool.path)].filter(file => ownPart(file) !== file).map(file => path.dirname(file)).find(folder => insideOf(folder, [place]).length);
+        if (process.platform === 'win32' && around) throw problem('install.nested', `${place} is in the folder of another program`, { path: around }); // It would go with that one.
+        mustBeFree(place); // Before a long download.
       }
       const done = action === 'install' ? updates.install(name, placeOf(name)) : updates[action](name);
       done?.catch?.(() => {}); // The state and the list of tasks say it.

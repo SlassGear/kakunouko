@@ -62,7 +62,7 @@ test('what would be deleted with the folder, by its name or by where it really i
 test('what is not from the package of the tool is seen, whatever it is', t => {
   const { at, write } = world(t), program = write('Deck', 'Tape Deck.exe');
   // As in the packages of Rift Frame 0.15.0 and Tape Deck 0.3.2.
-  for (const name of ['chrome_100_percent.pak', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'ffmpeg.dll', 'icudtl.dat', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json', 'vulkan-1.dll', 'Uninstall Tape Deck.exe', 'desktop.ini']) write('Deck', name);
+  for (const name of ['chrome_100_percent.pak', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'ffmpeg.dll', 'icudtl.dat', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json', 'vulkan-1.dll', 'Uninstall Tape Deck.exe', 'Uninstall Kakunouko.exe', 'desktop.ini']) write('Deck', name);
   write('Deck', 'resources', 'app.asar');
   write('Deck', 'locales', 'zh-CN.pak');
   assert.deepEqual(foreignIn(program), []);

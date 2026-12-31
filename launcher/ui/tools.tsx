@@ -10,15 +10,20 @@ import { Code, colourOf, Logo, Machine, Section, Trouble, useHangar, type Shared
 import { UninstallPart } from './uninstall';
 import { useEnvironmentOf, useUpdateInfo, type Opener } from './state';
 
+/** The updates of `app`, and why a download was refused. What the kit shows does not say that. */
+export function useRefusals(app: string, address: string) {
+  const [refused, setRefused] = useState<Problem | null>(null);
+  const plain = updatesOf(app, address);
+  const updates = useMemo<Updates>(() => ({ ...plain, download: async () => { setRefused(null); await plain.download().catch(setRefused); } }), [plain]);
+  return { updates, refused };
+}
+
 /** Checks, downloads and going back. Without an address of release records only what is on this computer. */
 export function UpdatePart({ app, version, page, note, ...x }: Shared & { app: string; version: string; page: string; note: string }) {
   const { t, locale } = x;
   const info = useUpdateInfo(app);
   // The download page has a part with the id of each tool's page.
-  const [refused, setRefused] = useState<Problem | null>(null);
-  const plain = updatesOf(app, pageOf(page.replace(/^tools\/(.+)\/$/, 'downloads/#$1'), locale));
-  // The section of the kit does not say why nothing starts.
-  const updates = useMemo<Updates>(() => ({ ...plain, download: async () => { setRefused(null); await plain.download().catch(setRefused); } }), [plain]);
+  const { updates, refused } = useRefusals(app, pageOf(page.replace(/^tools\/(.+)\/$/, 'downloads/#$1'), locale));
   if (!info) return null;
   if (info.active) return <>
     <UpdateSection updates={updates} version={version} locale={locale} layout="cards" />

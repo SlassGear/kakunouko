@@ -139,7 +139,7 @@ test('renewing lets calls in progress finish', async () => {
 function updates(own, more = {}) {
   const tasks = new Tasks(), options = {}, holds = [];
   const it = new Updates({
-    tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, shutdown: async () => {} },
+    tasks, find: () => ({ path: process.execPath, version: '1.0.0' }), call: async () => {}, releases: {}, changed() {}, after: async () => {}, own: { app: own, path: '/own/launcher', shutdown: async () => { holds.push('shutdown'); } },
     hold: async (app, action) => { holds.push(`hold ${app}`); try { return await action(); } finally { holds.push(`free ${app}`); } },
     createUpdater: o => {
       options[o.kit.info.app] = o;
@@ -259,7 +259,12 @@ test('an update stops at what somebody put into the folder, before the download 
   assert.deepEqual(holds, []);
   await it.get('x');
   await assert.rejects(options.x.managed.install('/none', '', async () => true), { key: 'update.inside' });
+  assert.throws(() => it.download('launcher'), { key: 'update.inside' });
+  await it.get('launcher');
+  await assert.rejects(options.launcher.shutdown(), { key: 'update.inside' });
   files = [];
+  await options.launcher.shutdown();
+  assert.deepEqual(holds, ['hold x', 'free x', 'shutdown']);
   await it.download('x');
   assert.ok(holds.includes('download'));
 });

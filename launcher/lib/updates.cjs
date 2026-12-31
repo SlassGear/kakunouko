@@ -84,7 +84,7 @@ class Updates {
         if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
         return await isRunning(tool.path) ? 'tool-open' : null;
       },
-      shutdown: self ? this.own.shutdown : async () => {},
+      shutdown: self ? async () => { if (this.own.path) this.mustBeOwn(this.own); await this.own.shutdown(); } : async () => {},
       managed: self ? undefined : fresh ? {
         version: () => NOTHING,
         target: TARGET,
@@ -158,7 +158,8 @@ class Updates {
   }
 
   download(app) {
-    if (app !== this.own.app && this.find(app)) this.mustBeOwn(this.find(app)); // Before a long download.
+    const now = app === this.own.app ? this.own : this.find(app);
+    if (now?.path) this.mustBeOwn(now); // Before a long download.
     return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download());
   }
   async prepareGoBack(app) {
