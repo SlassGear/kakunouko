@@ -263,8 +263,8 @@ test('updates', async t => {
   await button('Cancel', section).click();
   await it.show({ state: { state: 'latest' } });
   await button('Go back to 0.9.0').click();
-  await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'bad signature' } });
-  await section.getByText('failed its signature check').waitFor();
+  await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'not JSON' } });
+  await section.getByText('is not valid and was not used').waitFor();
   assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack']);
   assert.deepEqual(it.errors, []);
 });
