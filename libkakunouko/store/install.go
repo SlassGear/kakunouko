@@ -349,13 +349,20 @@ func (s *Store) urls(c lock.Component, f lock.File, m Mirrors) []string {
 		address := src.URL(f)
 		switch src.Type {
 		case "github":
-			for _, mirror := range githubMirrors {
-				out = append(out, mirror+address)
-			}
+			out = append(out, viaGitHub(address)...)
+			continue
 		case "huggingface":
 			out = append(out, huggingFaceMirror+strings.TrimPrefix(address, huggingFace))
 		}
 		out = append(out, address)
 	}
 	return out
+}
+
+func viaGitHub(address string) []string {
+	var out []string
+	for _, mirror := range githubMirrors {
+		out = append(out, mirror+address)
+	}
+	return append(out, address)
 }

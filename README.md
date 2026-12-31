@@ -6,7 +6,7 @@ SlassGear 桌面工具共用的下载、组件和更新。
 
 - `kakunouko`：命令行程序，随各工具分发。
 - `libkakunouko`：供工具集成的核心和 Python、Electron、React 客户端。工具只需要它，不需要启动器。
-- `kakunouko-release`：维护者用，生成密钥、签更新记录。
+- `kakunouko-release`：维护者用，列出安装包的大小和哈希，检查更新记录。
 - 格纳库：管理本机所有 SG 工具的启动器，预览版，见[启动器](#启动器预览版)。
 
 ```
@@ -23,9 +23,9 @@ go build ./cmd/kakunouko
 | | 组件清单 | 更新记录 |
 |---|---|---|
 | 回答 | 这个版本需要哪些运行包和模型 | 有没有新版本、有什么公告 |
-| 位置 | 随应用打包 | 放在网站，可以有多个镜像 |
-| 为什么可信 | 和应用代码一起安装 | Ed25519 签名，公钥内置在应用 |
-| 样例 | [rift-frame.components.json](examples/rift-frame.components.json) | [release-payload.json](examples/release-payload.json) |
+| 位置 | 随应用打包 | 只放在官网 |
+| 为什么可信 | 和应用代码一起安装 | 从内置的官网地址经 HTTPS 读取 |
+| 样例 | [rift-frame.components.json](examples/rift-frame.components.json) | [release.json](examples/release.json) |
 
 组件清单不从网上更新：换组件就要发应用新版本，所以每个版本用什么是确定的。
 
@@ -108,7 +108,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | `clean` | `paths`、`locks`（同上）：只删除由 kakunouko 安装且没有工具需要的内容 |
 | `checkup` | `feature` |
 | `diagnostics` | `target`、`logs`：隐去用户名、路径和密钥的 ZIP |
-| `release.check` | `urls`、`keys`、`channel`、`target`、`max_age_seconds`；`current`（可选，替别的工具检查时写它的版本） |
+| `release.check` | `urls`、`channel`、`target`、`max_age_seconds`；`current`（可选，替别的工具检查时写它的版本） |
 | `cancel` | `id` |
 
 错误的 `key` 是稳定的，由工具翻译；`cancelled` 表示被取消。
@@ -119,11 +119,11 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 ## 更新记录
 
-网站上的文件是 `{"payload": "<base64>", "signatures": [{"key": "…", "signature": "<base64>"}]}`，签的是 `payload` 解码后的原始字节。
+网站上的一个 JSON 文件，例如 `https://slassgear.com/downloads/rift-frame/release.json`。它没有签名：里面的哈希决定安装什么，所以只从官网读取，跳转后也必须是 HTTPS，不经过第三方镜像。
 
-- 应用内置两把公钥，平时用一把，另一把离线备用；私钥不放网站服务器，也不放 CI。
-- `sequence` 每次发布加一。应用拒绝比见过的更小的值，防止有人用旧记录骗用户降级。
 - `files` 只列能在应用内更新的安装包，用 SHA-512（electron-updater 使用的算法）。
+- `files` 里的 `urls` 按顺序尝试，每个地址都以文件名结尾。GitHub 的国内镜像由 libkakunouko 加上；用户设置了 `packs` 镜像时，GitHub 的文件只用那个地址。内容对不上哈希、或一分钟没有数据，就换下一个。
+- `version` 可以是预览版，如 `0.4.0-preview.1`，排在 `0.4.0` 之前。
 - `previous`：可选，上一版的 `version` 和 `files`，本机没有保留安装包时用它退回。
 - `notices` 是公告，必须写到期时间。
 
@@ -133,7 +133,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 
 ## 启动器（预览版）
 
-`launcher/` 是格纳库的桌面启动器，在[官网](https://slassgear.com/downloads/#kakunouko)下载。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。安装包没有签名，也不会自动更新。
+`launcher/` 是格纳库的桌面启动器，在[官网](https://slassgear.com/downloads/#kakunouko)下载。它是可选的：工具不依赖它，删掉它不影响任何工具和模型。安装包没有签名。它启动时检查自己和各工具的新版本，点击后才下载和安装；tar.gz 版不能替换自己，会打开下载页。
 
 - 从 `apps/<工具>.json` 找到已安装的工具，可以打开、更新、退回上一版、检查并修复运行环境与模型。工具要集成了 libkakunouko，并且自己打开过一次。
 - 列出其他 SG 工具，管理共用的模型、存放位置和磁盘占用；安装、修复、更新和搬移都在一个任务列表里依次进行。
@@ -143,7 +143,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 - `launcher/catalog.json` 里标了 `paused` 的工具显示「监修中」，不给下载入口；已经安装的照常使用。
 - Ctrl K 搜索工具、离线包、页面和外观。
 - 下载、校验、更新都由 `kakunouko` 和上面的客户端完成，和工具自己做没有区别，两边同时安装同一项也只下载一次。
-- 更新地址和公钥写在 `launcher/releases.json`：`{"<工具>": {"releaseUrls": [], "downloadBases": [], "keys": {}}}`，启动器自己用 `kakunouko-launcher`。没有写的不检查更新，只给出官网链接；现在是空的。
+- 更新记录的地址写在 `launcher/releases.json`，启动器自己用 `kakunouko-launcher`。没有写的、以及 `launcher/catalog.json` 里标为 `paused`（监修中）的不检查更新，只给出官网链接。
 
 ```
 cd launcher
@@ -151,7 +151,7 @@ npm ci && npm run kit && npm run build
 npm start
 ```
 
-发布：改 `launcher/package.json` 的版本和 `launcher/RELEASE.md`，合并后推送 `launcher-v<版本>` 标签。测试通过后安装包作为预发布上传，kit 的版本仍是 Latest。
+发布：改 `launcher/package.json` 的版本和 `launcher/RELEASE.md`，合并后推送 `launcher-v<版本>` 标签。测试通过后安装包作为预发布上传，kit 的版本仍是 Latest。官网更新下载页时会一并生成更新记录，之后用户才会收到更新；部署后运行 `Live updates` 工作流，用真实安装包验证。
 
 ## 许可
 

@@ -51,6 +51,10 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then program=release/win-unpacked/kakunouko-launcher.exe; else program=release/linux-unpacked/kakunouko-launcher; fi
           export KAKUNOUKO_LAUNCHER_TEST_EXECUTABLE="$(node -p 'path.resolve(process.argv[1])' "$program")"
           npm run test:e2e
+      - name: The installer updates an older one
+        run: if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:update; else npm run test:update; fi
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

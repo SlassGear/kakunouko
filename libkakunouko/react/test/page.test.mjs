@@ -252,7 +252,7 @@ test('updates', async t => {
   const section = page.getByRole('region', { name: 'App updates' });
   await it.show({ state: { state: 'available', version: '1.1.0', notes: { en: 'Faster', 'zh-CN': '更快' }, size: 300e6, how: 'in-app' }, previous: { version: '0.9.0' },
     notices: [{ id: 'a', level: 'info', until: '', text: { en: 'The mirror is down today.', 'zh-CN': '' } }] });
-  await page.getByText('The mirror is down today.').waitFor();
+  await section.getByText('The mirror is down today.').waitFor();
   await it.shot('7-update-en');
   await button('Download (286 MB)', section).click();
   await it.show({ state: { state: 'downloading', version: '1.1.0', percent: 40, rate: 5e6 } });
@@ -263,9 +263,17 @@ test('updates', async t => {
   await button('Cancel', section).click();
   await it.show({ state: { state: 'latest' } });
   await button('Go back to 0.9.0').click();
-  await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'bad signature' } });
-  await section.getByText('failed its signature check').waitFor();
-  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack']);
+  await it.show({ state: { state: 'failed', key: 'release.invalid', detail: 'not JSON' } });
+  await section.getByText('is not valid and was not used').waitFor();
+  // Asked for in the window, so the answer stays there; found out on its own, it does not.
+  await it.show({ state: { state: 'failed', key: 'update.failed', detail: 'x', version: '1.1.0' } });
+  const told = page.getByRole('status').filter({ hasText: 'did not finish' });
+  await button('Try again', told).click();
+  await it.show({ state: { state: 'failed', key: 'release.unreachable', detail: 'x', check: true } });
+  await page.getByRole('status').filter({ hasText: 'Could not check for updates' }).waitFor();
+  await it.show({ state: { state: 'queued', version: '1.1.0' } });
+  await button('Cancel', section).click();
+  assert.deepEqual(it.actions, ['download', 'installAndRestart', 'cancel', 'prepareGoBack', 'check', 'cancel']);
   assert.deepEqual(it.errors, []);
 });
 

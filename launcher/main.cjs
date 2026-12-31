@@ -59,20 +59,31 @@ function lockForUpdates(name) {
   return file;
 }
 
+/** Where the release records are. A tool under review offers no downloads. */
+function releases() {
+  const all = JSON.parse(fs.readFileSync((!app.isPackaged && process.env.KAKUNOUKO_LAUNCHER_RELEASES) || resource('releases.json'), 'utf8'));
+  for (const tool of require('./catalog.json').tools) if (tool.paused) delete all[tool.app];
+  return all;
+}
+
 const tasks = new Tasks();
 const sessions = new Sessions(async name => Kit.open({ program, version: '',
   lock: name.startsWith(UPDATES) ? lockForUpdates(name.slice(UPDATES.length)) : await lockFile(name) }));
 const updates = new Updates({
   createUpdater, tasks, find: name => { readTools(); return tools.find(t => t.app === name); },
   call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
-  releases: JSON.parse(fs.readFileSync((!app.isPackaged && process.env.KAKUNOUKO_LAUNCHER_RELEASES) || resource('releases.json'), 'utf8')),
+  releases: releases(),
   changed: name => send('updates', name),
   after: async name => {
     await sessions.renew(name);
     if (process.platform !== 'win32') await start(find(name));
     send('tools');
   },
-  own: { app: OWN, shutdown: async () => { quitting = true; await sessions.closeAll(); } },
+  own: { app: OWN, shutdown: async () => {
+    quitting = true;
+    await sessions.closeAll();
+    app.releaseSingleInstanceLock(); // The new version may start before this one is gone, and must not take itself for a second window.
+  } },
 });
 
 async function open(name) {

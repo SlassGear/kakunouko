@@ -34,13 +34,12 @@ cpSync(path.join(electron, 'index.cjs'), at('app/index.cjs'));
 mkdirSync(at('resources'));
 for (const [name, out] of [['kakunouko', at('resources', 'kakunouko' + exe)], ['kakunouko-release', at('release' + exe)]])
   run('go', ['build', '-trimpath', '-o', out, `./cmd/${name}`], { cwd: root, env: { ...process.env, CGO_ENABLED: '0' } });
-const key = run(at('release' + exe), ['keygen', at('key')]).trim();
 writeFileSync(at('resources/components.json'), JSON.stringify({ schema: 'slassgear.components', schema_version: 1, app: 'update-test',
   components: [{ id: 'none', version: '1', platform: 'any', kind: 'model', license: 'x', path: 'none.bin',
     files: [{ name: 'none.bin', size: 1, sha256: '0'.repeat(64) }], sources: [{ type: 'url', base: 'https://example.com/' }] }],
   features: [{ id: 'none', components: ['none'] }] }));
-writeFileSync(at('resources/test.json'), JSON.stringify({ home: at('home'), log: at('log.txt'), keys: { main: key },
-  releaseUrls: [`${site}/broken/latest.json`, `${site}/latest.json`], downloadBases: [`${site}/broken/`, `${site}/`] }));
+writeFileSync(at('resources/test.json'), JSON.stringify({ home: at('home'), log: at('log.txt'),
+  releaseUrls: [`${site}/broken/latest.json`, `${site}/latest.json`] }));
 
 const files = {}, builder = createRequire(import.meta.url).resolve('electron-builder/cli.js');
 for (const version of ['1.0.0', '1.1.0']) {
@@ -54,11 +53,12 @@ for (const version of ['1.0.0', '1.1.0']) {
   const name = readdirSync(at('out', version)).find(f => f.endsWith(windows ? '.exe' : '.AppImage'));
   cpSync(at('out', version, name), at('site', name));
   files[version] = JSON.parse(run(at('release' + exe), ['installers', `${target}=${at('site', name)}`]));
+  files[version][target].urls = [`${site}/broken/${name}`, `${site}/${name}`];
 }
 const text = { 'zh-CN': '测试', en: 'test' };
-writeFileSync(at('payload.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'update-test', channel: 'site', sequence: 1,
+writeFileSync(at('site/latest.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'update-test', channel: 'site',
   version: '1.1.0', published_at: '2026-01-01T00:00:00Z', notes: text, files: files['1.1.0'], notices: [], previous: { version: '1.0.0', files: files['1.0.0'] } }));
-run(at('release' + exe), ['sign', at('payload.json'), at('site/latest.json'), `main=${at('key')}`]);
+run(at('release' + exe), ['check', at('site/latest.json')]);
 
 // A folder with a space that is not the default one: the update must stay in it.
 const installed = at('My Tools'), first = files['1.0.0'][target].name;

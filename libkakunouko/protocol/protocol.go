@@ -311,7 +311,6 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 	case "release.check":
 		p, err := params[struct {
 			URLs            []string
-			Keys            map[string]string
 			Channel, Target string
 			Current         string // for a visitor, which has no version of its own
 			MaxAgeSeconds   int64  `json:"max_age_seconds"`
@@ -322,7 +321,7 @@ func (s *server) handle(ctx context.Context, r request) (any, error) {
 		if p.Current == "" {
 			p.Current = s.appVersion
 		}
-		return st.CheckRelease(ctx, store.ReleaseOptions{URLs: p.URLs, Keys: p.Keys, Channel: p.Channel, Target: p.Target,
+		return st.CheckRelease(ctx, store.ReleaseOptions{URLs: p.URLs, Channel: p.Channel, Target: p.Target,
 			Current: p.Current, MaxAge: time.Duration(p.MaxAgeSeconds) * time.Second})
 	}
 	return nil, fault.New("request.unknown", map[string]any{"method": r.Method}, "unknown method %s", r.Method)

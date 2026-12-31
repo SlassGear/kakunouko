@@ -60,8 +60,7 @@ const table = {
   updateTo: ['可更新到 {version}', 'Update to {version}'],
 
   update: ['更新与退回', 'Updates'],
-  noUpdates: ['这个工具还不能在这里检查更新，请到官网查看新版本。', 'Updates of this tool cannot be checked here yet. See the website for new versions.'],
-  noOwnUpdates: ['格纳库是预览版，不会自动更新，请到官网下载新版本。', 'This is a preview of Kakunouko and does not update itself. New versions are on the website.'],
+  noUpdates: ['还不能在这里检查更新，请到官网查看新版本。', 'Updates cannot be checked here yet. See the website for new versions.'],
   goBack: ['退回 {version}', 'Go back to {version}'],
   website: ['前往官网', 'Open the website'],
 

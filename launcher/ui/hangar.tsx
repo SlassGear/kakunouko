@@ -58,7 +58,10 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
   const tileOf = (app: string) => strip.current?.querySelector<HTMLElement>(`[data-app="${CSS.escape(app)}"]`);
   // The one that was opened last may be far to the right.
   useEffect(() => {
-    const show = () => tileOf(chosen)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const show = () => { // Sideways only: the page itself stays where it is.
+      const row = strip.current?.getBoundingClientRect(), tile = tileOf(chosen)?.getBoundingClientRect();
+      if (row && tile) strip.current!.scrollLeft += Math.min(0, tile.left - row.left - 24) + Math.max(0, tile.right - row.right + 24);
+    };
     show();
     addEventListener('resize', show);
     return () => removeEventListener('resize', show);
@@ -75,7 +78,7 @@ export function HangarHome({ views, chosen, onChoose, opener, manage, t, locale 
     choose(apps[next]!);
   }
 
-  return <div className="flex h-full flex-col" style={colourOf(chosen)}>
+  return <div className="flex flex-1 flex-col" style={colourOf(chosen)}>
     <div role="tabpanel" id="hangar-tool" aria-label={nameOf(chosen)} className="relative flex min-h-0 flex-1 items-center px-10 max-[900px]:px-6">
       <div className="relative z-10 max-w-[31rem] max-[900px]:max-w-[21rem]">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">{entry && <Badge variant="secondary">{t(entry.kind)}</Badge>}{entry?.paused && <Badge variant="secondary">{t('paused')}</Badge>}<Code app={chosen} />{view && <Status view={view} t={t} className="flex flex-wrap gap-x-3 rounded-full bg-black/65 px-2.5 py-0.5 [&_.text-muted-foreground]:text-foreground" />}</div>

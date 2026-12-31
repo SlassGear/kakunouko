@@ -1,5 +1,5 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
-import { bytes, duration, explain, type Translator } from './text';
+import { bytes, duration, explain, translator, type Translator } from './text';
 import type { Locale, Problem, Progress } from './types';
 
 const look = {
@@ -78,7 +78,7 @@ export function ProgressLine({ progress, stopping, name, onCancel, t }: {
 export function ProblemLine({ problem, locale, children }: { problem: Problem; locale: Locale; children?: ReactNode }) {
   return <div role="alert" className="space-y-2 rounded-lg bg-destructive/10 px-3 py-2.5 text-sm">
     <p className="break-words text-destructive">{explain(problem, locale)}</p>
-    {problem.detail && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">{problem.key}</summary><p className="mt-1 break-all whitespace-pre-wrap select-text">{problem.detail}</p></details>}
+    {problem.detail && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">{translator(locale)('problemDetails')}</summary><p className="mt-1 max-h-40 overflow-auto break-all whitespace-pre-wrap select-text">{problem.key}{'\n'}{problem.detail}</p></details>}
     {children && <div className="flex flex-wrap gap-2">{children}</div>}
   </div>;
 }

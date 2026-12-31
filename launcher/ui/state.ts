@@ -51,8 +51,10 @@ export function useViews(tools: Tool[], visit: string): View[] {
     return () => { gone = true; stop(); };
   }, [tools]);
   return tools.map(tool => {
-    const state = updates.current.get(tool.app)?.state;
-    return { tool, ...conditionOf(tool, envs.current.get(`${tool.app} ${tool.version}`)), update: state?.state === 'available' ? state.version : undefined };
+    // Until it is installed. Going back is no news.
+    const { state, previous } = updates.current.get(tool.app) ?? {};
+    const news = state && ['available', 'queued', 'downloading', 'ready', 'waiting', 'failed'].includes(state.state) && 'version' in state && state.version !== previous?.version ? state.version : undefined;
+    return { tool, ...conditionOf(tool, envs.current.get(`${tool.app} ${tool.version}`)), update: news };
   });
 }
 

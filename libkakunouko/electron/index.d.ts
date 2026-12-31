@@ -27,17 +27,16 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number; rate: number }
   | { state: 'ready' | 'installing'; version: string }
   | { state: 'waiting'; version: string; reason: string }
-  | { state: 'failed'; key: string; detail: string; version?: string };
+  /** `check`: only the look for a new version failed. `values` belong to the key. */
+  | { state: 'failed'; key: string; detail: string; version?: string; values?: Record<string, unknown>; check?: boolean };
 
 export interface UpdaterOptions {
   kit: Kit;
   channel: Channel;
-  /** Copies of the signed record, tried in order. The signature decides, not the host. */
+  /** Addresses of the release record, tried in order. Over https and only from your own server: the record names the hash of what gets installed. */
   releaseUrls: string[];
-  /** Key id to base64 public key. */
-  keys: Record<string, string>;
-  /** Folders with the installers, tried in order, each ending in `/`. */
-  downloadBases: string[];
+  /** An address that sends nothing for so long is given up for the next one. 60 by default. */
+  stallSeconds?: number;
   /** A reason not to restart now, e.g. a running render, or null. An exception ends the update. */
   busy(): Promise<string | null>;
   /** Ends the worker and its GPU processes: the installer cannot replace files they hold open. */

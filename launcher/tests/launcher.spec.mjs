@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { bin, world } from './world.mjs';
+import { bin, packaged, world } from './world.mjs';
 
 let it, run;
 const both = { 'h3-comfyui': ['runtime-pack', 'main'] };
@@ -40,7 +40,7 @@ test('a computer without tools shows the catalogue; look and language stay', asy
   await expect(run.page.getByText('监修中')).toHaveCount(2);
   await expect(row('Shot Rail')).toContainText('暂不提供下载');
   await button('设置').click();
-  await expect(run.page.getByText('不会自动更新')).toBeVisible();
+  await expect(run.page.getByText('还不能在这里检查更新')).toBeVisible();
   await button('前往官网').click();
   expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#kakunouko');
   await expect(button('检查更新')).toHaveCount(0);
@@ -190,20 +190,24 @@ test('nothing is repaired below a tool that is open', async () => {
   }).toBe(true);
 });
 
-for (const theme of ['light', 'slassgear']) test(`update a tool that is open, and go back: ${theme}`, async () => {
-  const rift = it.addTool('rift-frame', both, { stay: true });
+/** Puts two versions of an installer on the server, and a record that names them at these folders of it. */
+function release(app, folders = ['']) {
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
-  const files = {};
-  for (const version of ['1.0.0', '1.1.0']) {
+  const files = version => {
     const name = `Tool-${version}${windows ? '.exe' : '.AppImage'}`;
     writeFileSync(it.at('site', name), readFileSync(bin(`tool-${version}`)));
-    files[version] = JSON.parse(execFileSync(bin('kakunouko-release'), ['installers', `${target}=${it.at('site', name)}`], { encoding: 'utf8' }));
-  }
-  const key = execFileSync(bin('kakunouko-release'), ['keygen', it.at('key')], { encoding: 'utf8' }).trim();
-  writeFileSync(it.at('payload.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', sequence: 1, version: '1.1.0',
-    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files['1.1.0'], notices: [], previous: { version: '1.0.0', files: files['1.0.0'] } }));
-  execFileSync(bin('kakunouko-release'), ['sign', it.at('payload.json'), it.at('site/latest.json'), `main=${it.at('key')}`]);
-  it.setReleases({ 'rift-frame': { releaseUrls: [it.site + 'latest.json'], downloadBases: [it.site], keys: { main: key } } });
+    const all = JSON.parse(execFileSync(bin('kakunouko-release'), ['installers', `${target}=${it.at('site', name)}`], { encoding: 'utf8' }));
+    all[target].urls = folders.map(folder => it.site + folder + name);
+    return all;
+  };
+  writeFileSync(it.at('site', `${app}.json`), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version: '1.1.0',
+    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files('1.1.0'), notices: [], previous: { version: '1.0.0', files: files('1.0.0') } }));
+  return [`${it.site}${app}.json`];
+}
+
+for (const theme of ['light', 'slassgear']) test(`update a tool that is open, and go back: ${theme}`, async () => {
+  const rift = it.addTool('rift-frame', both, { stay: true });
+  it.setReleases({ 'rift-frame': release('rift-frame', ['changed/', '']) }); // The first address sends something else.
 
   run = await it.start({ theme });
   await expect(await shown('Rift Frame')).toContainText('可更新到 1.1.0');
@@ -251,13 +255,84 @@ test('go back to an installer that is still there, without any address', async (
   await expect(button('退回 1.0.0')).toHaveCount(0);
 });
 
-test('a record with a wrong signature is refused', async () => {
-  it.addTool('rift-frame', both);
-  writeFileSync(it.at('site/latest.json'), JSON.stringify({ payload: 'e30=', signatures: [{ key: 'main', signature: 'AAAA' }] }));
-  it.setReleases({ 'rift-frame': { releaseUrls: [it.site + 'latest.json'], downloadBases: [it.site], keys: { main: Buffer.alloc(32, 1).toString('base64') } } });
+test('an installer that is not what the record says is not installed', async () => {
+  const rift = it.addTool('rift-frame', both);
+  it.setReleases({ 'rift-frame': release('rift-frame', ['changed/']) });
   run = await it.start({ locale: 'en' });
   await button('Manage', row('Rift Frame')).click();
-  await expect(region('App updates')).toContainText('failed its signature check');
+  await region('App updates').getByRole('button', { name: /^Download/ }).click();
+  await expect(region('App updates')).toContainText('The update did not finish');
+  await expect(button('Restart and install')).toHaveCount(0);
+  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
+});
+
+test('updates of the launcher and of a tool are told apart, wait their turn once, and a failure stays in sight', async () => {
+  it.addTool('rift-frame', both);
+  it.addTool('tape-deck', both);
+  const target = process.platform === 'win32' ? 'windows-x64-nsis' : 'linux-x64-appimage';
+  it.setReleases({ 'rift-frame': release('rift-frame'), 'tape-deck': release('tape-deck', ['changed/']), 'kakunouko-launcher': release('kakunouko-launcher', ['changed/']) });
+  // The launcher in a test is not an installed one, so its own part only offers the page. The record of the tool carries a notice.
+  const record = JSON.parse(readFileSync(it.at('site/rift-frame.json')));
+  record.notices = [{ id: 'n', level: 'warning', until: '2099-01-01T00:00:00Z', text: { 'zh-CN': '旧版模型要重新下载', en: 'Download the old models again' } }];
+  writeFileSync(it.at('site/big.bin'), Buffer.alloc(8 << 20));
+  const big = JSON.parse(execFileSync(bin('kakunouko-release'), ['installers', `${target}=${it.at('site/big.bin')}`], { encoding: 'utf8' }));
+  big[target].urls = [it.site + 'big.bin'];
+  record.files = big;
+  writeFileSync(it.at('site/rift-frame.json'), JSON.stringify(record));
+  run = await it.start();
+  await expect(run.page.getByRole('main').getByText('格纳库 有新版本 1.1.0')).toBeVisible();
+  await button('管理', row('Rift Frame')).click();
+  await expect(region('应用更新')).toContainText('旧版模型要重新下载');
+  it.slow = true;
+  await region('应用更新').getByRole('button', { name: /^下载更新/ }).click();
+  await expect(region('应用更新')).toContainText('正在下载 1.1.0');
+  await button('返回').click();
+  await expect(row('Rift Frame')).toContainText('可更新到 1.1.0');
+  await button('管理', row('Tape Deck')).click();
+  const part = region('应用更新');
+  await part.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(part).toContainText('排队中，其他任务完成后下载 1.1.0');
+  await tab('任务').click();
+  await button('取消', run.page.getByRole('listitem').filter({ hasText: 'Tape Deck' })).click();
+  await tab('工具').click();
+  await button('管理', row('Tape Deck')).click();
+  await part.getByRole('button', { name: /^下载更新/ }).click();
+  await expect(part).toContainText('排队中');
+  await run.shot('update-queued');
+  await tab('任务').click();
+  await expect(run.page.getByRole('list', { name: '任务' }).getByRole('listitem').filter({ hasText: 'Tape Deck' }).filter({ hasText: '排队中' })).toHaveCount(1);
+  await button('取消', run.page.getByRole('listitem').filter({ hasText: 'Rift Frame' })).click();
+  it.slow = false;
+  await tab('工具').click();
+  await button('管理', row('Tape Deck')).click();
+  await expect(part).toContainText('更新没有完成');
+  await expect(button('重试', part)).toBeVisible();
+});
+
+test('a broken record is no update, and a tool under review is not asked about', async () => {
+  it.addTool('rift-frame', both);
+  it.addTool('shot-rail', both);
+  writeFileSync(it.at('site/broken.json'), '<html>');
+  it.setReleases({ 'rift-frame': [it.site + 'broken.json'], 'shot-rail': release('shot-rail') });
+  run = await it.start({ locale: 'en' });
+  await button('Manage', row('Rift Frame')).click();
+  await expect(region('App updates')).toContainText('is not valid and was not used');
+  await button('Back').click();
+  await button('Manage', row('Shot Rail')).click();
+  await expect(region('Updates')).toContainText('under review');
+  await expect(button('Check for updates')).toHaveCount(0);
+  expect(it.requests).not.toContain('shot-rail.json');
+});
+
+test('a new version of the launcher is offered, for a copy that cannot replace itself on the website', async () => {
+  it.setReleases({ 'kakunouko-launcher': release('kakunouko-launcher') });
+  run = await it.start();
+  const notice = run.page.getByRole('main').getByRole('status').filter({ hasText: '1.1.0' });
+  await expect(notice).toBeVisible();
+  await run.shot('launcher-update');
+  if (packaged && process.platform === 'win32') return expect(notice.getByRole('button', { name: /^下载更新/ })).toBeVisible();
+  await notice.getByRole('button', { name: '前往下载页' }).click();
+  expect((await run.asked()).at(-1)).toBe('https://slassgear.com/downloads/#kakunouko');
 });
 
 test('a look changes at once, stops nothing, and is not the third one unless chosen', async () => {

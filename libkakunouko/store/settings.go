@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/SlassGear/kakunouko/libkakunouko/fault"
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
 	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
+	"github.com/SlassGear/kakunouko/libkakunouko/release"
 )
 
 // Kinds of places a user can choose. Each is a list: the first receives what is new,
@@ -617,18 +617,11 @@ func (s *Store) SetMirrors(ctx context.Context, m Mirrors) error {
 			continue
 		}
 		u, err := url.Parse(strings.TrimSpace(*address))
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			(u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname()))) {
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !release.Secure(u) {
 			return fault.New("mirror.invalid", map[string]any{"address": *address},
 				"use an https:// address without credentials, query or fragment")
 		}
 		*address = strings.TrimRight(u.String(), "/") + "/"
 	}
 	return s.change(ctx, func(v *settings) error { v.mirrors = m; return nil })
-}
-
-// A server on this computer needs no certificate.
-func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || ip != nil && ip.IsLoopback()
 }

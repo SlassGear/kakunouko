@@ -1,7 +1,7 @@
 // A launcher that updates another tool and takes it back. test/managed.mjs drives it.
 const { app } = require('electron');
 const { createHash } = require('node:crypto');
-const { appendFileSync, copyFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, copyFileSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { Kit, createUpdater } = require('../../index.cjs');
 
@@ -16,14 +16,14 @@ app.whenReady().then(async () => {
   // As a visitor, so what the tool said about itself stays as it is.
   const kit = await Kit.open({ program: test.program, lock: test.lock, version: '' });
   let version = '1.0.0', refuse = true, busy = async () => null, before = null;
-  const create = base => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + 'latest.json'], keys: test.keys, downloadBases: [base],
+  const create = record => createUpdater({ kit, channel: 'site', releaseUrls: [test.site + record], stallSeconds: 1,
     busy: () => busy(), shutdown: async () => {},
     managed: {
       version: () => version, path: () => test.installed, target: 'linux-x64-appimage',
       install: async (file, sha512, still) => {
         if (before) await before();
         if (!await still()) return false;
-        if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what was signed');
+        if (createHash('sha512').update(readFileSync(file)).digest('base64') !== sha512) throw new Error('not what the record says');
         if (refuse) throw Object.assign(new Error('refused'), { key: 'file.denied' });
         copyFileSync(file, test.installed);
         version = /-([\d.]+)\.AppImage$/.exec(path.basename(file))[1];
@@ -32,14 +32,26 @@ app.whenReady().then(async () => {
   const listen = u => u.onChange(s => { if (s.state !== 'downloading') say(s.state + (s.key ? ` ${s.key}` : '')); });
 
   say('-- a server that sends something else');
-  const other = create(test.site + 'changed/');
+  const other = create('changed.json');
   listen(other);
   await other.check();
   await other.download();
   await other.installAndRestart().catch(error => say(error.message));
 
+  say('-- one answers too late, one does not stop, one fails and goes on, the last one is slow');
+  const patient = create('slow.json');
+  listen(patient);
+  await patient.check();
+  await patient.download();
+  await new Promise(resolve => setTimeout(resolve, 1000)); // Whatever comes late must not touch it.
+  const opened = process.platform === 'linux' ? readdirSync('/proc/self/fd').filter(fd => {
+    try { return readlinkSync(`/proc/self/fd/${fd}`).includes('Tool-1.1.0'); } catch { return false; }
+  }) : [];
+  say(`kept ${readFileSync(path.join(test.kept, 'Tool-1.1.0.AppImage'), 'utf8')}, ${opened.length} files left open`);
+  rmSync(test.kept, { recursive: true });
+
   say('-- update and go back');
-  const updater = create(test.site);
+  const updater = create('latest.json');
   listen(updater);
   const update = async () => { await updater.check(); await updater.download(); await updater.installAndRestart(); };
   await update();

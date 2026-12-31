@@ -165,6 +165,12 @@ test('the launcher waits for the updates of other tools before it restarts', asy
   await mine;
 });
 
+test('every desktop tool and the launcher have an address on the site', () => {
+  const releases = require('../releases.json'), { tools } = require('../catalog.json');
+  assert.deepEqual(Object.keys(releases).sort(), ['kakunouko-launcher', ...tools.filter(tool => tool.kind === 'desktop').map(tool => tool.app)].sort());
+  for (const [app, addresses] of Object.entries(releases)) assert.deepEqual(addresses, [`https://slassgear.com/downloads/${app}/release.json`]);
+});
+
 test('the folder of installers stays during a download', async () => {
   const { it, holds } = updates('launcher');
   await it.download('x');

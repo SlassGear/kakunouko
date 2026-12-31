@@ -1,7 +1,7 @@
 // Another tool's update, downloaded and checked by an app that goes on running. On Linux run it below xvfb-run.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -19,25 +19,50 @@ const target = 'linux-x64-appimage', files = {};
 for (const version of ['1.0.0', '1.1.0']) {
   const name = `Tool-${version}.AppImage`;
   writeFileSync(at('site', name), `tool ${version}`);
-  files[version] = JSON.parse(run(at('kakunouko-release' + exe), ['installers', `${target}=${at('site', name)}`]));
+  files[version] = JSON.parse(run(at('kakunouko-release' + exe), ['installers', `${target}=${at('site', name)}`]))[target];
 }
-const key = run(at('kakunouko-release' + exe), ['keygen', at('key')]).trim();
 const text = { 'zh-CN': '测试', en: 'test' };
-writeFileSync(at('payload.json'), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', sequence: 1,
-  version: '1.1.0', published_at: '2026-01-01T00:00:00Z', notes: text, files: files['1.1.0'], notices: [], previous: { version: '1.0.0', files: files['1.0.0'] } }));
-run(at('kakunouko-release' + exe), ['sign', at('payload.json'), at('site/latest.json'), `main=${at('key')}`]);
 
-const requests = [];
+const requests = [], sending = new Set();
+let left;
 const server = createServer((request, response) => {
   const file = at('site', path.basename(request.url));
+  if (request.url.startsWith('/silent/')) return;
+  if (request.url.startsWith('/late/')) { // Answers when the next address has its turn already.
+    setTimeout(() => response.end(Buffer.alloc(statSync(file).size)), 1500);
+    return;
+  }
+  if (/^\/(endless|error)\//.test(request.url)) {
+    sending.add(request.url);
+    if (request.url.startsWith('/error/')) response.writeHead(500);
+    const more = setInterval(() => response.write(Buffer.alloc(1000)), 20);
+    request.socket.once('close', () => { clearInterval(more); sending.delete(request.url); });
+    return;
+  }
+  if (request.url.startsWith('/slow/')) { // Longer than the wait for silence, and without a length.
+    const data = readFileSync(file), size = Math.ceil(data.length / 5);
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' }); // Or Chromium waits for 1 KB to guess the type.
+    let i = 0;
+    const next = setInterval(() => (i < 5 ? response.write(data.subarray(i * size, ++i * size)) : (clearInterval(next), left = [...sending], response.end())), 300);
+    return;
+  }
   if (request.url.startsWith('/changed/')) return response.end(readFileSync(file).reverse()); // The size is right.
   requests.push(path.basename(request.url));
   if (!existsSync(file)) return response.writeHead(404).end();
   response.end(readFileSync(file));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const site = `http://127.0.0.1:${server.address().port}/`;
+const record = (name, folders) => {
+  const at1 = version => ({ [target]: { ...files[version], urls: folders.map(folder => site + folder + files[version].name) } });
+  writeFileSync(at('site', name), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app: 'rift-frame', channel: 'site', version: '1.1.0',
+    published_at: '2026-01-01T00:00:00Z', notes: text, files: at1('1.1.0'), notices: [], previous: { version: '1.0.0', files: at1('1.0.0') } }));
+};
+record('changed.json', ['changed/']);
+record('slow.json', ['late/', 'endless/', 'error/', 'slow/']);
+record('latest.json', ['silent/', 'changed/', '']); // Only the last one sends what the record says.
 writeFileSync(at('test.json'), JSON.stringify({ log: at('log.txt'), program: at('kakunouko' + exe), lock: path.join(root, 'examples/rift-frame.components.json'),
-  site: `http://127.0.0.1:${server.address().port}/`, keys: { main: key }, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
+  site, installed: at('Tool.AppImage'), kept: at('home/updates/rift-frame') }));
 
 const electron = createRequire(import.meta.url)('electron');
 const child = spawn(electron, [path.join(here, 'managed/main.cjs'), ...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=x11'] : [])],
@@ -54,6 +79,11 @@ checking
 available
 failed update.failed
 No update is ready
+-- one answers too late, one does not stop, one fails and goes on, the last one is slow
+checking
+available
+ready
+kept tool 1.1.0, 0 files left open
 -- update and go back
 checking
 available
@@ -126,4 +156,5 @@ available
 `);
 assert.equal(requests.filter(name => name === 'Tool-1.1.0.AppImage').length, 1, 'the kept installer is used again, and after a change the copy that was checked');
 assert.ok(!existsSync(at('home/apps')) || readdirSync(at('home/apps')).length === 0, 'a visitor does not register');
+assert.deepEqual(left, [], 'a download that is given up ends before the next one does');
 rmSync(temp, { recursive: true, force: true });

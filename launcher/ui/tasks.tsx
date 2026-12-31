@@ -34,6 +34,9 @@ function facts({ progress: p }: Task): string {
   ].filter(Boolean).join(' · ');
 }
 
+/** Whose task it is: the launcher's own are its updates, and work on what all tools share. */
+const ownerOf = (task: Task, own: string, t: T) => (task.app !== own ? nameOf(task.app) : t(['update', 'install-update'].includes(task.name) ? 'name' : 'shared'));
+
 export function TaskList({ tasks, own, ...x }: Shared & { tasks: Task[]; own: string }) {
   const { t, locale } = x;
   const hangar = useHangar();
@@ -57,7 +60,7 @@ export function TaskList({ tasks, own, ...x }: Shared & { tasks: Task[]; own: st
               <div className="min-w-0 flex-1">
                 <p className={`truncate font-medium ${scene ? 'text-lg' : ''}`}>{what(task, x)}</p>
                 <p className="text-xs text-muted-foreground">
-                  {task.app === own ? t('shared') : nameOf(task.app)}{' · '}
+                  {ownerOf(task, own, t)}{' · '}
                   <span className={task.state === 'failed' ? 'text-destructive' : ''}>{now(task, t)}</span>
                 </p>
               </div>
@@ -83,7 +86,7 @@ export function TaskStrip({ tasks, onOpen, own, ...x }: Shared & { tasks: Task[]
   if (!task) return null;
   return <button type="button" onClick={onOpen} data-testid="task-strip" style={colourOf(task.app)}
     className="flex w-full shrink-0 cursor-pointer items-center gap-4 border-t border-border bg-card px-6 py-2.5 text-left text-xs outline-none hover:bg-accent focus-visible:bg-accent">
-    <span className="min-w-0 truncate"><span className="font-medium">{task.app === own ? '' : `${nameOf(task.app)} · `}{what(task, x)}</span>
+    <span className="min-w-0 truncate"><span className="font-medium">{`${ownerOf(task, own, x.t)} · `}{what(task, x)}</span>
       <span className="text-muted-foreground"> · {now(task, x.t)}</span></span>
     <span className="w-40 shrink-0"><Progress value={partOf(task)} aria-label={what(task, x)} /></span>
     <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">{active.length > 1 && `${x.t('tasks')} ${active.length}`}</span>

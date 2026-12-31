@@ -1,16 +1,15 @@
-// Package release reads the signed release record of one app. The README explains
-// the format.
+// Package release reads the release record of one app. The README explains the format.
 package release
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,7 +26,7 @@ const (
 
 var (
 	targets        = []string{"windows-x64-nsis", "linux-x64-appimage"}
-	versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
+	versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$`)
 	namePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
@@ -38,6 +37,8 @@ type File struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA512 string `json:"sha512"` // base64, as electron-updater wants it
+	// URLs are tried in order. The hash decides what is accepted.
+	URLs []string `json:"urls,omitempty"`
 }
 
 type Notice struct {
@@ -50,7 +51,6 @@ type Notice struct {
 type Record struct {
 	App         string          `json:"app"`
 	Channel     string          `json:"channel"`
-	Sequence    int64           `json:"sequence"`
 	Version     string          `json:"version"`
 	PublishedAt time.Time       `json:"published_at"`
 	Notes       Text            `json:"notes"`
@@ -65,33 +65,30 @@ type Previous struct {
 	Files   map[string]File `json:"files"`
 }
 
-type Options struct {
-	// Keys maps key ids to the public keys built into the app.
-	Keys         map[string]ed25519.PublicKey
-	App, Channel string
-	// LastSequence is the highest sequence this computer accepted. An older record
-	// is refused although its signature is still valid.
-	LastSequence int64
+// Secure says whether what comes from u is what its server sent: over https, or from
+// this computer.
+func Secure(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return u.Host != ""
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback())
 }
 
-func Read(data []byte, opt Options) (*Record, error) {
-	r, err := read(data, opt)
+// Read accepts a record only for this app and channel.
+func Read(data []byte, app, channel string) (*Record, error) {
+	r, err := read(data, app, channel)
 	if err != nil {
 		return nil, fmt.Errorf("release record: %w", err)
 	}
 	return r, nil
 }
 
-func read(data []byte, opt Options) (*Record, error) {
+func read(data []byte, app, channel string) (*Record, error) {
 	if len(data) > MaxBytes {
 		return nil, errors.New("too large")
 	}
-	payload, err := open(data, opt.Keys)
-	if err != nil {
-		return nil, err
-	}
-	// Nothing in the payload is looked at before its signature has been checked.
-	v, err := strictjson.Decode(payload)
+	v, err := strictjson.Decode(data)
 	if err != nil {
 		return nil, err
 	}
@@ -99,20 +96,13 @@ func read(data []byte, opt Options) (*Record, error) {
 	if version, ok := strictjson.Positive(o["schema_version"]); o["schema"] != Schema || !ok || version != 1 {
 		return nil, errors.New("unsupported schema")
 	}
-	if o["app"] != opt.App {
+	if o["app"] != app {
 		return nil, errors.New("made for another app")
 	}
-	if o["channel"] != opt.Channel {
+	if o["channel"] != channel {
 		return nil, errors.New("made for another channel")
 	}
-	r := &Record{App: opt.App, Channel: opt.Channel, Notices: []Notice{}}
-	var ok bool
-	if r.Sequence, ok = strictjson.Positive(o["sequence"]); !ok {
-		return nil, errors.New("invalid sequence")
-	}
-	if r.Sequence < opt.LastSequence {
-		return nil, errors.New("older than one already seen")
-	}
+	r := &Record{App: app, Channel: channel, Notices: []Notice{}}
 	if r.Version, _ = o["version"].(string); !versionPattern.MatchString(r.Version) {
 		return nil, errors.New("invalid version")
 	}
@@ -147,34 +137,6 @@ func read(data []byte, opt Options) (*Record, error) {
 		r.Notices = append(r.Notices, n)
 	}
 	return r, nil
-}
-
-// open returns the payload once one of the built-in keys has signed it.
-func open(data []byte, keys map[string]ed25519.PublicKey) ([]byte, error) {
-	v, err := strictjson.Decode(data)
-	if err != nil {
-		return nil, err
-	}
-	o, _ := v.(strictjson.Object)
-	encoded, ok := o["payload"].(string)
-	rows, rowsOK := o["signatures"].([]any)
-	if !ok || !rowsOK || len(rows) > 8 {
-		return nil, errors.New("not a signed record")
-	}
-	payload, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, errors.New("not a signed record")
-	}
-	for _, v := range rows {
-		row, _ := v.(strictjson.Object)
-		id, _ := row["key"].(string)
-		text, _ := row["signature"].(string)
-		signature, err := base64.StdEncoding.DecodeString(text)
-		if key := keys[id]; err == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, payload, signature) {
-			return payload, nil
-		}
-	}
-	return nil, errors.New("no valid signature")
 }
 
 func readTime(v any) (time.Time, error) {
@@ -230,6 +192,18 @@ func readFile(v any) (f File, err error) {
 	if sum, err := base64.StdEncoding.DecodeString(f.SHA512); err != nil || len(sum) != 64 {
 		return f, errors.New("invalid sha512")
 	}
+	rows, _ := o["urls"].([]any)
+	if len(rows) == 0 || len(rows) > 8 {
+		return f, errors.New("invalid file addresses")
+	}
+	for _, v := range rows {
+		s, _ := v.(string)
+		// electron-updater names the download after the address.
+		if u, err := url.Parse(s); err != nil || !Secure(u) || path.Base(u.Path) != f.Name {
+			return f, errors.New("invalid file address")
+		}
+		f.URLs = append(f.URLs, s)
+	}
 	return f, nil
 }
 
@@ -277,49 +251,40 @@ func (r *Record) Current(now time.Time) []Notice {
 	return out
 }
 
-// Compare orders two versions like strings.Compare.
+// Compare orders two versions as semantic versioning does, with the sign of
+// strings.Compare: a preview like 0.4.0-preview.1 comes before 0.4.0.
 func Compare(a, b string) (int, error) {
 	x, y := versionPattern.FindStringSubmatch(a), versionPattern.FindStringSubmatch(b)
 	if x == nil || y == nil {
 		return 0, fmt.Errorf("invalid version %q or %q", a, b)
 	}
-	for i := 1; i < len(x); i++ {
-		m, _ := strconv.Atoi(x[i])
-		n, _ := strconv.Atoi(y[i])
-		if m != n {
-			return m - n, nil
+	for i := 1; i <= 3; i++ {
+		if n := compareNumbers(x[i], y[i]); n != 0 {
+			return n, nil
 		}
 	}
-	return 0, nil
+	if x[4] == "" || y[4] == "" {
+		return strings.Compare(y[4], x[4]), nil // At most one is a preview.
+	}
+	return slices.CompareFunc(strings.Split(x[4], "."), strings.Split(y[4], "."), func(p, q string) int {
+		if m, n := isNumber(p), isNumber(q); m && n {
+			return compareNumbers(p, q)
+		} else if m != n { // A number comes before a word.
+			if m {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(p, q)
+	}), nil
 }
 
-// Sign wraps a payload for publishing. It refuses one that Read would refuse.
-func Sign(payload []byte, keys map[string]ed25519.PrivateKey) ([]byte, error) {
-	e := signedRecord{Payload: base64.StdEncoding.EncodeToString(payload)}
-	public := map[string]ed25519.PublicKey{}
-	for id, key := range keys {
-		e.Signatures = append(e.Signatures, signature{id, base64.StdEncoding.EncodeToString(ed25519.Sign(key, payload))})
-		public[id] = key.Public().(ed25519.PublicKey)
-	}
-	slices.SortFunc(e.Signatures, func(a, b signature) int { return strings.Compare(a.Key, b.Key) })
-	data, err := json.MarshalIndent(e, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	var about struct{ App, Channel string }
-	if err := json.Unmarshal(payload, &about); err != nil {
-		return nil, err
-	}
-	_, err = Read(data, Options{Keys: public, App: about.App, Channel: about.Channel})
-	return append(data, '\n'), err
-}
+func isNumber(s string) bool { return strings.Trim(s, "0123456789") == "" }
 
-type signature struct {
-	Key       string `json:"key"`
-	Signature string `json:"signature"`
-}
-
-type signedRecord struct {
-	Payload    string      `json:"payload"`
-	Signatures []signature `json:"signatures"`
+func compareNumbers(a, b string) int {
+	a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
 }

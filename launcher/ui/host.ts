@@ -56,6 +56,8 @@ const titleOf = (app: string, feature: string): Text => own.get(`${app} ${featur
 export const featureTitle = (app: string, feature: string, locale: Locale) => titleOf(app, feature)[locale];
 
 /** The page in the user's language. */
+/** Where the launcher itself is on the site. */
+export const OWN_PAGE = 'downloads/#kakunouko';
 export const pageOf = (address: string, locale: Locale) => (locale === 'en' ? `en/${address}` : address);
 
 let next = 1;
@@ -106,7 +108,8 @@ export const sharedEnvironment = (own: string) => shared ??= new Environment(bri
 
 const made = new Map<string, Updates>();
 export function updatesOf(app: string, page: string): Updates {
-  let updates = made.get(app);
+  const key = `${app} ${page}`; // The page changes with the language.
+  let updates = made.get(key);
   if (!updates) {
     const act = (action: string) => () => ask(host.updates(app, action));
     updates = {
@@ -115,7 +118,7 @@ export function updatesOf(app: string, page: string): Updates {
       check: act('check'), download: act('download'), cancel: act('cancel'), installAndRestart: act('installAndRestart'),
       prepareGoBack: act('prepareGoBack'), openDownloadPage: () => ask(host.page(page)),
     };
-    made.set(app, updates);
+    made.set(key, updates);
   }
   return updates;
 }

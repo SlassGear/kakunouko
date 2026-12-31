@@ -35,7 +35,9 @@ export async function world() {
     const name = path.basename(decodeURIComponent(request.url)), file = at('site', name);
     it.requests.push(name);
     if (!existsSync(file)) return response.writeHead(404).end();
-    const data = readFileSync(file), start = Number(/bytes=(\d+)/.exec(request.headers.range ?? '')?.[1] ?? 0);
+    const data = readFileSync(file);
+    if (request.url.startsWith('/changed/')) data[0] ^= 1;
+    const start = Number(/bytes=(\d+)/.exec(request.headers.range ?? '')?.[1] ?? 0);
     response.writeHead(start ? 206 : 200, { 'Content-Length': data.length - start, ...start && { 'Content-Range': `bytes ${start}-${data.length - 1}/${data.length}` } });
     for (let i = start; i < data.length && !response.destroyed; i += 65536) {
       response.write(data.subarray(i, i + 65536));
@@ -91,7 +93,9 @@ export async function world() {
 
   const resources = packaged && path.join(path.dirname(packaged), 'resources');
   const releases = packaged ? path.join(resources, 'releases.json') : at('releases.json');
+  const shipped = packaged && readFileSync(releases);
   it.setReleases = value => writeFileSync(releases, JSON.stringify(value));
+  it.setReleases({}); // A test never asks the real site.
 
   it.start = async ({ theme = 'light', locale = 'zh-CN', size } = {}) => {
     const profile = at('profile');
@@ -99,7 +103,7 @@ export async function world() {
     if (!existsSync(path.join(profile, 'launcher.json'))) writeFileSync(path.join(profile, 'launcher.json'), JSON.stringify({ theme, locale }));
     const args = [`--user-data-dir=${profile}`, ...(windows ? [] : ['--no-sandbox', '--ozone-platform=x11'])];
     const app = await electron.launch({ ...(packaged ? { executablePath: packaged, args } : { args: [here, ...args] }), cwd: here, timeout: 45_000, colorScheme: null,
-      env: { ...env, FAKE_INSTALL_TO: at('tools/rift-frame/Tool.exe'), ...(existsSync(at('releases.json')) && { KAKUNOUKO_LAUNCHER_RELEASES: at('releases.json') }) } });
+      env: { ...env, FAKE_INSTALL_TO: at('tools/rift-frame/Tool.exe'), KAKUNOUKO_LAUNCHER_RELEASES: at('releases.json') } });
     const page = await app.firstWindow();
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
@@ -124,7 +128,7 @@ export async function world() {
 
   it.end = async () => {
     server.close();
-    if (packaged) writeFileSync(releases, '{}\n');
+    if (packaged) writeFileSync(releases, shipped);
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   return it;

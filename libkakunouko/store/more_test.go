@@ -4,8 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -316,24 +314,17 @@ func TestDiagnosticsLeavePrivateThingsOut(t *testing.T) {
 }
 
 func TestCheckRelease(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(nil)
+	body, err := os.ReadFile("../../examples/release.json")
 	check(t, err)
-	payload, err := os.ReadFile("../../examples/release-payload.json")
-	check(t, err)
-	encode := base64.StdEncoding.EncodeToString
-	signed := func(sequence int) []byte {
-		var o map[string]any
-		check(t, json.Unmarshal(payload, &o))
-		o["sequence"] = sequence
-		data, _ := json.Marshal(o)
-		out, _ := json.Marshal(map[string]any{"payload": encode(data), "signatures": []any{map[string]string{"key": "main", "signature": encode(ed25519.Sign(private, data))}}})
-		return out
-	}
-	body, asked := signed(2), 0
+	asked := 0
 	server := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
 		asked++
 		if r.URL.Path == "/bad" {
 			io.WriteString(res, "<html>")
+			return
+		}
+		if r.URL.Path == "/away" { // Another host could answer there with a hash of its own.
+			http.Redirect(res, r, "http://example.com/x", http.StatusFound)
 			return
 		}
 		res.Write(body)
@@ -342,13 +333,26 @@ func TestCheckRelease(t *testing.T) {
 	w := newWorld(t)
 	w.lock.App = "rift-frame"
 	s := w.open("rift-frame")
-	o := ReleaseOptions{URLs: []string{server.URL + "/bad", server.URL + "/good"}, Keys: map[string]string{"main": encode(public)},
+	o := ReleaseOptions{URLs: []string{server.URL + "/bad", server.URL + "/good"},
 		Channel: "site", Target: "windows-x64-nsis", Current: "0.14.1"}
+	check(t, s.SetMirrors(ctx, Mirrors{}))
 	r, err := s.CheckRelease(ctx, o)
 	check(t, err)
 	if r.Update == nil || r.Update.Version != "0.15.0" || r.Update.File == nil || asked != 2 {
 		t.Errorf("got %+v after %d requests", r, asked)
 	}
+	const own, name = "https://slassgear.com/files/rift-frame/", "Rift-Frame-0.15.0-win-x64.exe"
+	const github = "https://github.com/SlassGear/rift-frame/releases/download/v0.15.0/" + name
+	if want := []string{own + name, githubMirrors[0] + github, githubMirrors[1] + github, github}; !slices.Equal(r.Update.File.URLs, want) {
+		t.Errorf("addresses %q", r.Update.File.URLs)
+	}
+	check(t, s.SetMirrors(ctx, Mirrors{Packs: "https://mirror.example/x"}))
+	r, err = s.CheckRelease(ctx, o)
+	check(t, err)
+	if want := []string{own + name, "https://mirror.example/x/" + name}; !slices.Equal(r.Update.File.URLs, want) {
+		t.Errorf("addresses with a mirror %q", r.Update.File.URLs)
+	}
+	asked = 2
 
 	// A recent answer needs no network, and still fits the version that asks.
 	o.MaxAge, o.Current = time.Hour, "0.15.0"
@@ -370,14 +374,16 @@ func TestCheckRelease(t *testing.T) {
 	}
 
 	o.MaxAge = 0
-	body = signed(1)
+	body = bytes.Replace(body, []byte(`"rift-frame"`), []byte(`"another"`), 1)
 	_, err = s.CheckRelease(ctx, o)
 	key(t, err, "release.invalid")
-	o.URLs = []string{"http://example.com/x"}
-	_, err = s.CheckRelease(ctx, o)
-	key(t, err, "network.allFailed")
+	for _, address := range []string{"http://example.com/x", server.URL + "/away"} {
+		o.URLs = []string{address}
+		_, err = s.CheckRelease(ctx, o)
+		key(t, err, "release.unreachable")
+	}
 	server.Close()
 	o.URLs = []string{server.URL}
 	_, err = s.CheckRelease(ctx, o)
-	key(t, err, "network.allFailed")
+	key(t, err, "release.unreachable")
 }

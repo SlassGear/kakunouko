@@ -1,9 +1,8 @@
 // Command kakunouko-release is for maintainers: it describes files for component locks
-// and release records, and signs the records. It is not shipped with any tool.
+// and release records. It is not shipped with any tool.
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -20,12 +19,9 @@ import (
 )
 
 const usage = `Usage:
-  kakunouko-release keygen <private-key-file>       make a key and print its public half
   kakunouko-release files <file…>                   sizes and hashes for a component lock
-  kakunouko-release installers <target=file…>       the "files" of a release record
-  kakunouko-release sign <payload.json> <out.json> <key-id=private-key-file…>
-
-Keep private keys off servers, CI and repositories.
+  kakunouko-release installers <target=file…>       the "files" of a release record, without "urls"
+  kakunouko-release check <record.json>             whether apps accept this release record
 `
 
 var errUsage = errors.New("usage")
@@ -44,34 +40,14 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	switch {
-	case len(args) == 2 && args[0] == "keygen":
-		return keygen(args[1], out)
 	case len(args) > 1 && args[0] == "files":
 		return describe(args[1:], out)
 	case len(args) > 1 && args[0] == "installers":
 		return installers(args[1:], out)
-	case len(args) > 3 && args[0] == "sign":
-		return sign(args[1], args[2], args[3:])
+	case len(args) == 2 && args[0] == "check":
+		return check(args[1])
 	}
 	return errUsage
-}
-
-func keygen(path string, out io.Writer) error {
-	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		return err
-	}
-	// Never over an existing key: apps in the field know its public half.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(f, base64.StdEncoding.EncodeToString(private.Seed()))
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(out, base64.StdEncoding.EncodeToString(public))
-	return err
 }
 
 func hashes(path string) (size int64, sum256, sum512 []byte, err error) {
@@ -124,30 +100,15 @@ func installers(args []string, out io.Writer) error {
 	return print(out, files)
 }
 
-func sign(in, target string, args []string) error {
-	payload, err := os.ReadFile(in)
+func check(path string) error {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	keys := map[string]ed25519.PrivateKey{}
-	for _, a := range args {
-		id, path, ok := strings.Cut(a, "=")
-		if !ok {
-			return errUsage
-		}
-		text, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
-		if err != nil || len(seed) != ed25519.SeedSize {
-			return fmt.Errorf("%s is not a private key made by keygen", path)
-		}
-		keys[id] = ed25519.NewKeyFromSeed(seed)
-	}
-	data, err := release.Sign(payload, keys)
-	if err != nil {
+	var about struct{ App, Channel string }
+	if err := json.Unmarshal(data, &about); err != nil {
 		return err
 	}
-	return os.WriteFile(target, data, 0o644)
+	_, err = release.Read(data, about.App, about.Channel)
+	return err
 }

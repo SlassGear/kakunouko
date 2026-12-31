@@ -1,4 +1,4 @@
-// Updates of the app itself. kakunouko decides from the signed record what may be
+// Updates of the app itself. kakunouko decides from the release record what may be
 // installed; electron-updater downloads that file, compares its SHA-512 and replaces
 // the app. Nothing is downloaded or installed without a click of the user.
 const fs = require('node:fs/promises');
@@ -19,7 +19,7 @@ function installTarget() {
   return process.platform === 'linux' && process.env.APPIMAGE ? 'linux-x64-appimage' : '';
 }
 
-/** Hands electron-updater the one file that the signed record named. */
+/** Hands electron-updater the one file that the release record named, at one of its addresses. */
 class Pinned extends Provider {
   constructor(options, updater, runtime) {
     super(runtime);
@@ -30,7 +30,7 @@ class Pinned extends Provider {
     return { version, files: [{ url: file.name, size: file.size, sha512: file.sha512 }], path: file.name, sha512: file.sha512 };
   }
   resolveFiles(info) {
-    return resolveFiles(info, new URL(this.options.base));
+    return resolveFiles({ ...info, files: info.files.map(file => ({ ...file, url: this.options.address })) }, new URL(this.options.address));
   }
 }
 
@@ -45,6 +45,30 @@ class Fetcher extends BaseUpdater {
   }
 }
 
+/**
+ * electron-updater forgets about a request on cancel but does not end it or close its file, and
+ * says nothing of data without a Content-Length. `heard` runs for all that arrives; the answer ends both.
+ */
+function watchRequests(updater, size, heard, tooMuch) {
+  const { httpExecutor } = updater, requests = [], outputs = [], create = httpExecutor.createRequest;
+  httpExecutor.createRequest = (options, callback) => {
+    let bytes = 0;
+    const request = create.call(httpExecutor, options, response => {
+      heard();
+      const pipe = response.pipe;
+      response.pipe = (to, ...rest) => { outputs.push([response, to]); return pipe.call(response, to, ...rest); };
+      callback(response); // Connects the file first, so that it misses nothing.
+      response.on('data', block => { heard(); if ((bytes += block.length) > size) tooMuch(); });
+    });
+    requests.push(request);
+    return request;
+  };
+  return () => {
+    for (const request of requests) request.abort();
+    for (const [response, to] of outputs) { response.unpipe(to); to.end(); } // The hash is wrong then, which closes the file.
+  };
+}
+
 async function sha512(file) {
   const hash = createHash('sha512');
   for await (const block of createReadStream(file)) hash.update(block);
@@ -55,7 +79,7 @@ async function sha512(file) {
  * See index.d.ts. `kit` is an open Kit; its `updates` folder, which the user can move,
  * holds the downloads and the installers kept for going back.
  */
-function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, shutdown, managed, target = managed ? managed.target : installTarget() }) {
+function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, stallSeconds = 60, target = managed ? managed.target : installTarget() }) {
   const current = () => (managed ? managed.version() : app.getVersion());
   if (channel === 'steam') target = '';
   /** Changes with the version, and with the file of another tool, which may not have run since. */
@@ -71,7 +95,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
     for (const listener of listeners) listener(state);
     return state;
   };
-  const fail = error => set({ state: 'failed', key: error.key ?? 'update.failed', detail: String(error.message ?? error), version: offer?.version });
+  const fail = (error, check = false) => set({ state: 'failed', key: error.key ?? 'update.failed', detail: String(error.message ?? error), values: error.values, version: offer?.version, check });
   const visible = () => {
     if (!offer) return { state: 'latest' };
     return { state: 'available', version: offer.version, notes: offer.notes, size: offer.file?.size ?? 0, how: offer.file ? 'in-app' : 'download-page' };
@@ -90,7 +114,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       const list = JSON.parse(await fs.readFile(path.join(dir, KEPT), 'utf8'));
       return Array.isArray(list) ? list : [];
     } catch {
-      return []; // Only a convenience: the signed record can name the previous version too.
+      return []; // Only a convenience: the release record can name the previous version too.
     }
   }
 
@@ -107,20 +131,20 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
     await fs.writeFile(path.join(dir, KEPT), JSON.stringify(stay, null, 2));
   }
 
-  async function updaterFor(item, base, dir) {
+  async function updaterFor(item, address, dir) {
     const config = path.join(dir, 'app-update.yml');
     // Without a publisher name, electron-updater relies on the SHA-512 alone: our
-    // installers have no code signature, but the record that names the hash is signed.
+    // installers have no code signature, and the record that names the hash is ours.
     await fs.writeFile(config, 'updaterCacheDirName: cache\n');
     const Updater = managed ? Fetcher : process.platform === 'win32' ? NsisUpdater : AppImageUpdater;
     const updater = new Updater();
     if (managed) updater.currentVersion = new updater.currentVersion.constructor(current()); // Not that of the running app.
     updater.app = Object.create(updater.app, { baseCachePath: { value: dir } });
     updater.updateConfigPath = config; // Before the feed, which it would reset.
-    updater.setFeedURL({ provider: 'custom', updateProvider: Pinned, offer: item, base });
+    updater.setFeedURL({ provider: 'custom', updateProvider: Pinned, offer: item, address });
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
-    updater.allowDowngrade = true; // Going back; kakunouko refuses replayed records.
+    updater.allowDowngrade = true; // Going back.
     updater.disableWebInstaller = true;
     updater.logger = null;
     updater.on('error', () => {}); // The same error rejects the call.
@@ -144,18 +168,34 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
         JSON.stringify({ fileName: item.file.name, sha512: item.file.sha512, isAdminRightsRequired: false }));
     }
     let last;
-    for (const base of downloadBases) {
+    // A kept installer needs no address, but electron-updater wants one.
+    for (const address of item.file.urls ?? [`https://kept.invalid/${encodeURIComponent(item.file.name)}`]) {
       if (token.cancelled) break;
-      const updater = await updaterFor(item, base, dir);
-      updater.on('download-progress', p => set({ state: 'downloading', version: item.version, percent: Math.floor(p.percent), rate: Math.round(p.bytesPerSecond) }));
+      // An address that has gone silent must not keep the next one from its turn.
+      const attempt = new CancellationToken(token);
+      const giveUp = why => { if (attempt.cancelled) return; last = new Error(`${new URL(address).host} ${why}`); attempt.cancel(); };
+      let timer;
+      const wait = () => { clearTimeout(timer); if (!attempt.cancelled) timer = setTimeout(giveUp, stallSeconds * 1000, 'sends nothing'); };
+      const updater = await updaterFor(item, address, dir);
+      attempt.onCancel(watchRequests(updater, item.file.size, wait, () => giveUp('sends more than the file')));
+      wait();
+      updater.on('download-progress', p => {
+        if (!attempt.cancelled) set({ state: 'downloading', version: item.version, percent: Math.floor(p.percent), rate: Math.round(p.bytesPerSecond) });
+      });
       try {
         await updater.checkForUpdates();
-        const [downloaded] = await updater.downloadUpdate(token);
+        const [downloaded] = await updater.downloadUpdate(attempt);
+        // The hash was taken from what arrived. This is what was written.
+        if (await sha512(downloaded) !== item.file.sha512) throw new Error(`${downloaded} was not written correctly`);
         await keep(dir, { version: item.version, file: item.file }, downloaded);
         ready = { updater, version: item.version, from, sha512: item.file.sha512, file: managed ? file : downloaded };
         return set({ state: 'ready', version: item.version });
       } catch (error) {
-        last = error;
+        if (!attempt.cancelled) last = error;
+      } finally {
+        attempt.cancel(); // An address that failed may still be sending.
+        clearTimeout(timer);
+        attempt.dispose();
       }
     }
     if (token.cancelled) return set(visible());
@@ -188,13 +228,13 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       if (running || ready) return state;
       set({ state: 'checking' });
       try {
-        const info = await kit.call('release.check', { urls: releaseUrls, keys, channel, target, current: current(), max_age_seconds: maxAgeSeconds });
+        const info = await kit.call('release.check', { urls: releaseUrls, channel, target, current: current(), max_age_seconds: maxAgeSeconds });
         notices = info.notices;
         offer = channel === 'steam' ? null : info.update;
         previous = info.previous;
         return set(visible());
       } catch (error) {
-        return fail(error);
+        return fail(error, true);
       }
     },
     async download() {
@@ -256,7 +296,7 @@ function createUpdater({ kit, channel, releaseUrls, keys, downloadBases, busy, s
       if (!wanted) throw new Error('There is no version to go back to');
       ready = null;
       const older = (await kept(await folder())).find(row => row.version === wanted.version);
-      // The signed record says what the file must be; our own list only where the record is silent.
+      // The release record says what the file must be; our own list only where the record is silent.
       return start(previous?.version === wanted.version ? previous : older);
     },
   };

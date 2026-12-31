@@ -46,10 +46,13 @@ export interface Feature { id: string; title: Text; note?: Text }
 export type UpdateState =
   | { state: 'idle' | 'checking' | 'latest' }
   | { state: 'available'; version: string; notes: Text; size: number; how: 'in-app' | 'download-page' }
+  /** The app does something else first. */
+  | { state: 'queued'; version: string }
   | { state: 'downloading'; version: string; percent: number; rate: number }
   | { state: 'ready' | 'installing'; version: string }
   | { state: 'waiting'; version: string; reason: string }
-  | { state: 'failed'; key: string; detail: string; version?: string };
+  /** `check`: only the look for a new version failed, which nobody has to act on. */
+  | { state: 'failed'; key: string; detail: string; version?: string; values?: Record<string, unknown>; check?: boolean };
 
 export interface Notice { id: string; level: 'info' | 'warning'; until: string; text: Text }
 

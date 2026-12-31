@@ -28,8 +28,10 @@ const bridge: Bridge = {
   saveFile: () => host.hostDialog('save'),
   release: async () => { await host.hostDialog('release'); },
 };
+const listeners = new Set<() => void>();
+host.changed = () => listeners.forEach(listener => listener());
 const updates = {
-  onChange(listener) { host.changed = listener; return () => {}; },
+  onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   ...Object.fromEntries(['get', 'check', 'download', 'cancel', 'installAndRestart', 'prepareGoBack', 'openDownloadPage'].map(a => [a, () => host.hostUpdate(a)])),
 } as Updates;
 

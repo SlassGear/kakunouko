@@ -4,7 +4,7 @@ import { scene } from './art';
 import { Button } from './components/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './components/dialog';
 import { RadioGroup, RadioGroupItem } from './components/radio-group';
-import type { Info, Locale, Settings, Theme } from './host';
+import { OWN_PAGE, type Info, type Locale, type Settings, type Theme } from './host';
 import type { T } from './text';
 import { Trouble } from './parts';
 import { UpdatePart } from './tools';
@@ -41,7 +41,7 @@ export function SettingsDialog({ info, problem, t, onChange, onClose }: { info: 
           <option value="zh-CN">简体中文</option><option value="en">English</option>
         </select>
       </label>
-      <UpdatePart app={info.own} version={info.version} page="downloads/#kakunouko" note={t('noOwnUpdates')} locale={info.locale} t={t} />
+      <UpdatePart app={info.own} version={info.version} page={OWN_PAGE} note={t('noUpdates')} locale={info.locale} t={t} />
       <p className="text-xs leading-relaxed text-muted-foreground">{t('aboutNote')}</p>
     </DialogContent>
   </Dialog>;

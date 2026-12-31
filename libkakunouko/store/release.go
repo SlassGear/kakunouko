@@ -2,11 +2,8 @@ package store
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,9 +17,9 @@ import (
 )
 
 type ReleaseOptions struct {
-	// URLs are copies of the signed record, tried in order. The signature decides.
+	// URLs of the record, tried in order. Whoever answers there decides what gets
+	// installed, so they belong to the maker of the app: never a public mirror.
 	URLs    []string
-	Keys    map[string]string // id: base64 of a raw Ed25519 public key, built into the app
 	Channel string
 	Target  string // e.g. windows-x64-nsis, "" when this install cannot update itself
 	Current string
@@ -40,22 +37,13 @@ type ReleaseInfo struct {
 
 type lastRelease struct {
 	Schema    int       `json:"schema_version"`
-	Sequence  int64     `json:"sequence"`
 	CheckedAt time.Time `json:"checked_at"`
-	Record    string    `json:"record"` // as signed, so that it is checked again when read
+	Record    string    `json:"record"` // as it came, so that it is checked again when read
 }
 
 // CheckRelease asks whether there is a newer version. Being offline is an ordinary
 // error the app keeps quiet about.
 func (s *Store) CheckRelease(ctx context.Context, o ReleaseOptions) (*ReleaseInfo, error) {
-	keys := map[string]ed25519.PublicKey{}
-	for id, text := range o.Keys {
-		key, err := base64.StdEncoding.DecodeString(text)
-		if err != nil || len(key) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("key %s is not an Ed25519 public key", id)
-		}
-		keys[id] = key
-	}
 	l, err := s.lock(ctx, "release-"+s.app.App, true, nil)
 	if err != nil {
 		return nil, err
@@ -66,23 +54,30 @@ func (s *Store) CheckRelease(ctx context.Context, o ReleaseOptions) (*ReleaseInf
 	if err != nil {
 		return nil, err
 	}
-	opt := release.Options{Keys: keys, App: s.app.App, Channel: o.Channel, LastSequence: last.Sequence}
+	mirrors, err := s.Mirrors()
+	if err != nil {
+		return nil, err
+	}
 	answer := func(r *release.Record, at time.Time) (*ReleaseInfo, error) {
 		u, err := r.Update(o.Current, o.Target)
 		if err != nil {
 			return nil, err
 		}
+		if u != nil && u.File != nil {
+			u.File.URLs = releaseURLs(*u.File, mirrors)
+		}
 		info := &ReleaseInfo{Update: u, Notices: r.Current(time.Now()), CheckedAt: at}
 		if p := r.Previous; p != nil {
 			f, ok := p.Files[o.Target]
 			if order, err := release.Compare(p.Version, o.Current); ok && err == nil && order < 0 {
+				f.URLs = releaseURLs(f, mirrors)
 				info.Previous = &release.Update{Version: p.Version, File: &f}
 			}
 		}
 		return info, nil
 	}
 	if age := time.Since(last.CheckedAt); o.MaxAge > 0 && age >= 0 && age < o.MaxAge {
-		if r, err := release.Read([]byte(last.Record), opt); err == nil {
+		if r, err := release.Read([]byte(last.Record), s.app.App, o.Channel); err == nil {
 			return answer(r, last.CheckedAt)
 		}
 	}
@@ -95,9 +90,9 @@ func (s *Store) CheckRelease(ctx context.Context, o ReleaseOptions) (*ReleaseInf
 		data, err := s.read(ctx, address)
 		if err == nil {
 			var r *release.Record
-			if r, err = release.Read(data, opt); err == nil {
+			if r, err = release.Read(data, s.app.App, o.Channel); err == nil {
 				now := time.Now().UTC()
-				if err := osfs.WriteJSON(context.WithoutCancel(ctx), file, lastRelease{1, r.Sequence, now, string(data)}); err != nil {
+				if err := osfs.WriteJSON(context.WithoutCancel(ctx), file, lastRelease{1, now, string(data)}); err != nil {
 					return nil, err
 				}
 				return answer(r, now)
@@ -109,7 +104,23 @@ func (s *Store) CheckRelease(ctx context.Context, o ReleaseOptions) (*ReleaseInf
 	if invalid {
 		return nil, fault.New("release.invalid", nil, "%s", strings.Join(details, "; "))
 	}
-	return nil, fault.New("network.allFailed", map[string]any{"sources": details}, "%s", strings.Join(details, "; "))
+	return nil, fault.New("release.unreachable", map[string]any{"sources": details}, "%s", strings.Join(details, "; "))
+}
+
+// releaseURLs lists where an installer can come from. Those on GitHub go through the
+// mirrors like every other GitHub file.
+func releaseURLs(f release.File, m Mirrors) []string {
+	var out []string
+	for _, address := range f.URLs {
+		if !strings.HasPrefix(address, "https://github.com/") {
+			out = append(out, address)
+		} else if m.Packs != "" {
+			out = append(out, m.Packs+url.PathEscape(f.Name))
+		} else {
+			out = append(out, viaGitHub(address)...)
+		}
+	}
+	return out
 }
 
 func readLast(file string) (last lastRelease, err error) {
@@ -132,7 +143,7 @@ func (s *Store) read(ctx context.Context, address string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname())) {
+	if !release.Secure(u) {
 		return nil, errors.New(u.Host + ": the release record must come over https")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -141,7 +152,14 @@ func (s *Store) read(ctx context.Context, address string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.fetcher.Client.Do(req)
+	client := *s.fetcher.Client
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !release.Secure(req.URL) || len(via) > 5 {
+			return errors.New(req.URL.Host + ": refused to follow this redirect")
+		}
+		return nil
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
