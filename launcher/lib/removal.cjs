@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { problem, targetOf, cleanEnvironment } = require('./tools.cjs');
+const { reaches } = require('./installs.cjs');
 const { foreignIn, keepsFiles } = require('../kit/program-folder.cjs');
 
 const windows = process.platform === 'win32';
@@ -22,6 +23,13 @@ function wayOf(program, entries = []) {
   const known = entries.filter(entry => same(entry.path, program));
   if (known.length !== 1 || !known[0].folder || !same(known[0].folder, path.dirname(program))) return 'manual';
   return known[0].all ? 'wizard' : 'quiet';
+}
+
+/** The files of the published versions of `app` that empty their folder, if `version` is one of them. */
+function shippedOf(app, version, folder = path.join(__dirname, '../shipped')) {
+  const [head, ...files] = (fs.existsSync(path.join(folder, `${app}.txt`)) ? fs.readFileSync(path.join(folder, `${app}.txt`), 'utf8') : '').split(/\r?\n/).filter(Boolean);
+  const until = /^# until (.+)$/.exec(head ?? '')?.[1];
+  return until && version && reaches(until, version) ? files : undefined;
 }
 
 /** What belongs to the program: its folder, or only the file where nothing says that the folder is its own. */
@@ -111,4 +119,4 @@ async function remove(program, way, { trash, entries, run = spawn, working = uni
   throw problem('remove.unfinished', 'The uninstaller did not finish in time', { path: program });
 }
 
-module.exports = { wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove };
+module.exports = { shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove };

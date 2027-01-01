@@ -51,6 +51,7 @@
       "main.cjs",
       "preload.cjs",
       "lib/**",
+      "shipped/**",
       "catalog.json",
       "package.json",
       "kit/index.cjs",

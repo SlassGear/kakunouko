@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const LIST = 'resources\\installed-files.txt';
 /** Written after this ran. */
-const LATER = [LIST, 'resources\\app-update.yml', 'resources\\elevate.exe'];
+const LATER = [LIST, 'resources\\earlier-files.txt', 'resources\\app-update.yml', 'resources\\elevate.exe'];
 
 /** All below `folder`, with backslashes. */
 const filesIn = (folder, before = '') => fs.readdirSync(folder, { withFileTypes: true }).flatMap(row =>
@@ -20,15 +20,19 @@ function listOf(files) {
 }
 
 /**
- * `installer/earlier-files.txt` of the project, with one path in a line, names what only older versions had.
- * Without it, files of a version that had no list yet cannot be told from those of the user, and stay.
+ * `installer/earlier-files.txt` of the project names every file of every version that had no list yet, one path in a
+ * line after `# until <the last of them>`. What it does not name is taken for the user's and stays.
  */
 module.exports = async ({ appOutDir, electronPlatformName, packager }) => {
   if (electronPlatformName !== 'win32') return;
   const earlier = path.join(packager.projectDir, 'installer/earlier-files.txt');
-  const old = fs.existsSync(earlier) ? fs.readFileSync(earlier, 'utf8').split(/\r?\n/).filter(Boolean).map(line => line.replaceAll('/', '\\')) : [];
-  const files = [...filesIn(appOutDir), ...LATER, ...old];
-  const wrong = files.find(file => /^[\\.]|[:*?"<>|\r\n]|\\\.{0,2}(\\|$)/.test(file) || file.length > 240);
+  const old = fs.existsSync(earlier) ? fs.readFileSync(earlier, 'utf8').split(/\r?\n/).filter(Boolean) : [];
+  const head = old[0]?.startsWith('#') ? old.shift() : '';
+  if (old.length && !/^# until \d+\.\d+\.\d+$/.test(head)) throw new Error(`${earlier} must begin with "# until <version>"`);
+  const before = old.map(line => line.replaceAll('/', '\\')), files = [...filesIn(appOutDir), ...LATER];
+  const wrong = [...files, ...before].find(file => /^[\\.]|[:*?"<>|\r\n]|\\\.{0,2}(\\|$)/.test(file) || file.length > 240);
   if (wrong !== undefined) throw new Error(`The installer cannot handle this name: ${wrong}`);
-  fs.writeFileSync(path.join(appOutDir, ...LIST.split('\\')), `${listOf(files).join('\n')}\n`, 'utf16le');
+  const write = (name, rows) => fs.writeFileSync(path.join(appOutDir, ...name.split('\\')), `${rows.join('\n')}\n`, 'utf16le');
+  write(LIST, listOf(files));
+  write('resources\\earlier-files.txt', before.length ? [head, ...listOf([...before, ...LATER])] : []);
 };

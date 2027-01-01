@@ -2,7 +2,7 @@
 // installed version would delete it. Installs into the current user's account on Windows, so it is for CI.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,8 +23,12 @@ const until = async (what, ready) => { for (const end = Date.now() + 60_000; !aw
 write(at('app/go.mod'), 'module keep\n');
 write(at('app/main.go'), 'package main\n\nimport "time"\n\nfunc main() { time.Sleep(time.Hour) }\n');
 execFileSync('go', ['build', '-ldflags', '-s -w', '-o', at('app.exe'), '.'], { cwd: at('app'), stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' } });
-write(at('project/installer/earlier-files.txt'), 'resources/studio/only-1.0.0.txt\n');
 const PACKED = version => ['ffmpeg.dll', 'locales/en.pak', 'resources/app.asar', 'resources/studio/a.txt', 'resources/studio/sub/部件 b.txt', `resources/studio/only-${version}.txt`];
+
+write(at('project/installer/earlier-files.txt'), ['# until 1.0.0', ...PACKED('1.0.0'), EXE, ''].join('\n'));
+write(at('fails/main.go'), 'package main\n\nimport "os"\n\nfunc main() { os.Exit(3) }\n');
+write(at('fails/go.mod'), 'module fails\n');
+execFileSync('go', ['build', '-o', at('fails.exe'), '.'], { cwd: at('fails'), stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' } });
 
 /** Version 1.0.0 is made like those from before: its uninstaller empties the folder. */
 async function build(version) {
@@ -48,7 +52,7 @@ const all = folder => (existsSync(folder) ? readdirSync(folder, { recursive: tru
 const kept = (folder, files = MINE) => { for (const file of files) assert.equal(readFileSync(path.join(folder, file), 'utf8'), `mine ${file}`); assert.ok(existsSync(path.join(folder, 'empty')), 'an empty folder of the user'); };
 /** Exactly this version and what is the user's are there, and nothing is left next to the folder. */
 function holds(folder, version, mine = MINE) {
-  const own = [...PACKED(version), EXE, UNINSTALL, ...(version === '1.0.0' ? [] : ['resources/installed-files.txt'])];
+  const own = [...PACKED(version), EXE, UNINSTALL, ...(version === '1.0.0' ? [] : ['resources/installed-files.txt', 'resources/earlier-files.txt'])];
   assert.deepEqual(all(folder).filter(file => !['resources/elevate.exe', 'uninstallerIcon.ico'].includes(file)), [...own, ...mine].sort());
   for (const file of PACKED(version)) assert.equal(readFileSync(path.join(folder, file), 'utf8'), `${version} ${file}`);
   if (mine.length) kept(folder, mine);
@@ -60,6 +64,7 @@ async function uninstall(folder, ...args) {
   run(path.join(folder, UNINSTALL), [...args, '/S']);
   await until('uninstalled', () => !existsSync(path.join(folder, UNINSTALL)) && entries().length === 0);
 }
+const beside = (folder, number = 1) => `${folder} (kept files) ${number}`;
 const say = text => console.log(`ok  ${text}`);
 const only = process.argv.slice(2);
 async function scenario(name, act) {
@@ -161,15 +166,83 @@ await scenario('another folder for the new version', async (folder, into) => {
 await scenario('an installer that was interrupted', async (folder, into) => {
   assert.equal(setup('1.0.0', into), 0);
   addMine(folder);
-  renameSync(folder, `${folder} (kept files) 1`); // Ended after the first step.
+  renameSync(folder, beside(folder)); // Ended after the first step.
+  write(path.join(beside(folder), 'earlier-version.tmp'), '');
   write(path.join(folder, 'songs/我的 歌.mp3'), 'the same name'); // Nothing is replaced by anything.
   assert.equal(setup('3.0.0', into), 0);
   const rest = MINE.filter(file => file !== 'songs/我的 歌.mp3');
   kept(folder, rest);
   assert.equal(readFileSync(path.join(folder, 'songs/我的 歌.mp3'), 'utf8'), 'the same name');
-  assert.deepEqual(all(`${folder} (kept files) 1`), ['songs/我的 歌.mp3']);
+  assert.deepEqual(all(beside(folder)), ['songs/我的 歌.mp3']);
   await uninstall(folder, '/currentuser');
   kept(folder, rest);
+});
+
+for (const version of ['1.0.0', '2.0.0']) await scenario(`a file of the user with a name that only the version after ${version} has`, async (folder, into) => {
+  const theirs = 'resources/studio/only-3.0.0.txt', list = 'resources/studio/only-1.0.0.txt';
+  assert.equal(setup(version, into), 0);
+  addMine(folder, version === '1.0.0' ? [theirs] : [theirs, list]);
+  for (let turn = 0; turn < 2; turn++) { // Also when the next installer finds what the first had to leave.
+    assert.equal(setup('3.0.0'), 0);
+    kept(folder);
+    assert.equal(readFileSync(path.join(folder, theirs), 'utf8'), `3.0.0 ${theirs}`);
+    assert.deepEqual(all(beside(folder)), [theirs]);
+    assert.equal(readFileSync(path.join(beside(folder), theirs), 'utf8'), `mine ${theirs}`);
+    if (version !== '1.0.0') assert.equal(readFileSync(path.join(folder, list), 'utf8'), `mine ${list}`);
+  }
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+});
+
+await scenario('into a folder with content, and again after uninstalling', async (folder, into) => {
+  const theirs = 'resources/studio/a.txt';
+  addMine(folder, [theirs]);
+  for (let turn = 0; turn < 2; turn++) {
+    assert.equal(setup('3.0.0', into), 0);
+    kept(folder);
+    assert.equal(readFileSync(path.join(folder, theirs), 'utf8'), `3.0.0 ${theirs}`);
+    assert.equal(readFileSync(path.join(turn ? folder : beside(folder), turn ? 'notes.txt' : theirs), 'utf8'), `mine ${turn ? 'notes.txt' : theirs}`);
+    await uninstall(folder, '/currentuser');
+    kept(folder);
+  }
+});
+
+await scenario('an installer that was interrupted after the older version was uninstalled', async (folder, into) => {
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  const [, id] = /Uninstall\\([^\\\r\n]+)\r?\n/.exec(spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', UNINSTALL, '/d'], { encoding: 'utf8' }).stdout);
+  renameSync(folder, beside(folder));
+  write(path.join(beside(folder), 'earlier-version.tmp'), '');
+  execFileSync('reg', ['add', `HKCU\\Software\\${id} kept files`, '/v', realpathSync.native(path.dirname(folder)) + path.sep + path.basename(folder), '/d', '1', '/f']);
+  for (const key of [`HKCU\\Software\\${id}`, `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${id}`]) execFileSync('reg', ['delete', key, '/f']);
+  const usual = path.join(process.env.LOCALAPPDATA, 'Programs', NAME);
+  assert.equal(setup('3.0.0'), 0); // Nobody tells it where the older one was.
+  assert.ok(existsSync(path.join(usual, EXE)));
+  kept(folder);
+  assert.deepEqual(all(folder), [...MINE].sort());
+  assert.ok(!existsSync(beside(folder)));
+  assert.notEqual(spawnSync('reg', ['query', `HKCU\\Software\\${id} kept files`]).status, 0);
+  await uninstall(usual, '/currentuser');
+});
+
+for (const version of ['1.0.0', '2.0.0']) await scenario(`the uninstaller of ${version} fails`, async (folder, into) => {
+  assert.equal(setup(version, into), 0);
+  addMine(folder);
+  const real = readFileSync(path.join(folder, UNINSTALL));
+  writeFileSync(path.join(folder, UNINSTALL), readFileSync(at('fails.exe')));
+  assert.notEqual(setup('3.0.0'), 0);
+  holds(folder, version);
+  writeFileSync(path.join(folder, UNINSTALL), real);
+  assert.equal(setup('3.0.0'), 0);
+  holds(folder, '3.0.0');
+  const list = path.join(folder, 'resources/installed-files.txt');
+  renameSync(list, at('list')); // Without it nothing is deleted, and it stays in the list of Windows.
+  assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', `_?=${folder}`]), 0);
+  assert.deepEqual(entries(), ['HKCU']);
+  renameSync(at('list'), list);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/currentuser');
+  kept(folder);
 });
 
 await scenario('a link in the place of the folder, and one in it', async (folder, into) => {
@@ -180,14 +253,22 @@ await scenario('a link in the place of the folder, and one in it', async (folder
   assert.equal(setup('1.0.0', into), 0);
   addMine(place);
   symlinkSync(library, path.join(place, 'library'), 'junction');
+  // One in the place of a folder that the package has too, with files of the same names.
+  for (const file of ['a.mp3', '部件 b.txt']) write(at('parts', file), 'mine');
+  renameSync(path.join(place, 'resources/studio/sub'), at('sub'));
+  symlinkSync(at('parts'), path.join(place, 'resources/studio/sub'), 'junction');
+  const rest = MINE.filter(file => !file.includes('/sub/'));
   for (const version of ['2.0.0', '3.0.0']) {
     assert.equal(setup(version), 0);
-    kept(place);
+    kept(place, rest);
     assert.ok(existsSync(path.join(place, EXE)));
+    for (const file of ['a.mp3', '部件 b.txt']) assert.equal(readFileSync(at('parts', file), 'utf8'), 'mine');
+    assert.ok(lstatSync(path.join(beside(place), 'resources/studio/sub')).isSymbolicLink());
+    assert.ok(lstatSync(folder).isSymbolicLink());
     assert.equal(readFileSync(path.join(folder, 'library/c.mp3'), 'utf8'), 'mine');
   }
   await uninstall(folder, '/currentuser');
-  kept(place);
+  kept(place, rest);
   assert.equal(readFileSync(path.join(library, 'c.mp3'), 'utf8'), 'mine');
 });
 

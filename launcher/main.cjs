@@ -7,7 +7,7 @@ const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
 const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp, entriesOf } = require('./lib/installs.cjs');
-const { wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove } = require('./lib/removal.cjs');
+const { shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove } = require('./lib/removal.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -84,7 +84,7 @@ const updates = new Updates({
   call: (name, ...args) => sessions.call(UPDATES + name, ...args), hold: (name, action) => sessions.hold(UPDATES + name, action),
   releases: releases(),
   changed: name => send('updates', name),
-  setUp: (name, program, file, sha512) => setUp(program, file, sha512, install),
+  setUp: (name, program, file, sha512) => setUp(program, file, sha512, install, installs.leftBy(name)),
   installed: async (name, row) => {
     installs.add(name, row);
     await lookUp();
@@ -127,11 +127,11 @@ function notRemoving(name) {
 }
 
 /** All that would be lost with the folder of a program: shared content, other tools, links, and what is not from its package. */
-async function placesIn(program) {
+async function placesIn(name, program, version) {
   const folder = path.dirname(program), others = [app.getPath('exe'), ...tools.map(tool => tool.path).filter(file => file !== program)];
   const [locations, usage] = await Promise.all([sessions.call(OWN, 'locations.get'), sessions.call(OWN, 'usage')]);
   const shared = insideOf(folder, [...Object.values(locations).flat().map(row => row.path), ...usage.map(row => row.path)]);
-  const found = [...(process.platform === 'win32' ? foreignIn(program) : []), ...insideOf(folder, [root, ...others]), ...shared, ...linksIn(folder)];
+  const found = [...(process.platform === 'win32' ? foreignIn(program, { shipped: shippedOf(name, version) }) : []), ...insideOf(folder, [root, ...others]), ...shared, ...linksIn(folder)];
   return { inside: outermost(found), movable: shared.length > 0 };
 }
 
@@ -140,13 +140,13 @@ const sharing = () => tasks.active().some(task => ALONE.includes(task.name) || t
 
 /** How a tool can be uninstalled, and what is in the way of it. */
 async function removalOf(name) {
-  const { path: program, connected } = find(name);
+  const { path: program, connected, version } = find(name);
   if (!connected) throw problem('tool.offline', `${program} is not connected`, { folder: path.dirname(program) });
   if (sharing()) throw problem('remove.busy', 'The shared folders are in use'); // Or this would wait for hours.
   const way = wayOf(program, await entriesOf(name, app.getPath('userData'))), part = ownPart(program);
   const keeps = process.platform === 'win32' && part !== program && keepsFiles(program);
   // Without an answer nobody knows what would be deleted, so nothing is.
-  const found = part === program || keeps && way !== 'manual' ? {} : await placesIn(program).catch(error => ({ unread: plain(error) }));
+  const found = part === program || keeps && way !== 'manual' ? {} : await placesIn(name, program, version).catch(error => ({ unread: plain(error) }));
   return { way, path: program, part, keeps, inside: [], movable: false, unread: null, ...found, running: await isRunning(program) };
 }
 
@@ -165,8 +165,9 @@ async function uninstall(name, agreed) {
     await tasks.run({ app: name, name: 'uninstall', queued: false, fixed: true }, async () => {
       if (!await remove(now.path, now.way, { trash: file => shell.trashItem(file), entries: () => entriesOf(name, app.getPath('userData')) })) throw problem('cancelled', 'cancelled');
     });
-    installs.forget(name);
-    return { left: now.part === now.path ? '' : leftOf(now.part) };
+    const left = now.part === now.path ? '' : leftOf(now.part);
+    installs.forget(name, now.keeps ? left : '');
+    return { left };
   } catch (error) {
     if (error.key === 'cancelled') return null;
     throw error;
@@ -313,7 +314,7 @@ function serve() {
         if (!installable(name)) throw problem('tool.unknown', `${name} cannot be installed`);
         const place = placeOf(name), around = [app.getPath('exe'), ...tools.map(tool => tool.path)].filter(file => ownPart(file) !== file).map(file => path.dirname(file)).find(folder => insideOf(folder, [place]).length);
         if (process.platform === 'win32' && around) throw problem('install.nested', `${place} is in the folder of another program`, { path: around }); // It would go with that one.
-        mustBeFree(place); // Before a long download.
+        mustBeFree(place, installs.leftBy(name)); // Before a long download.
       }
       const done = action === 'install' ? updates.install(name, placeOf(name)) : updates[action](name);
       done?.catch?.(() => {}); // The state and the list of tasks say it.

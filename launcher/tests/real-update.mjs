@@ -261,7 +261,11 @@ try {
       // By hand, and with the old uninstaller, which empties the folder.
       execFileSync(next, ['/S']);
       for (const file of [mine[1], mine[3]]) expect(readFileSync(path.join(path.dirname(program), file), 'utf8')).toBe(file);
-      expect(readdirSync(path.dirname(path.dirname(program)))).toEqual([path.basename(path.dirname(program))]);
+      // The old one was made up here, so no list names the one file that the launcher does not have. It is not deleted either.
+      const rest = `${path.dirname(program)} (kept files) 1`, lock = json(path.join(here, 'catalog.json')).tools.find(row => row.app === 'tape-deck').lock;
+      expect(readdirSync(rest, { recursive: true, withFileTypes: true }).filter(row => row.isFile()).map(row => path.relative(rest, path.join(row.parentPath, row.name)))).toEqual([path.normalize(lock)]);
+      expect(readdirSync(path.dirname(path.dirname(program))).length).toBe(2);
+      rmSync(rest, { recursive: true });
       say('an update keeps songs and models in its folder');
       await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program, ['resources', ...mine]);
       for (const file of [mine[1], mine[3]]) expect(readFileSync(path.join(path.dirname(program), file), 'utf8')).toBe(file);

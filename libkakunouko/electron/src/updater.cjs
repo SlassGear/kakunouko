@@ -208,7 +208,7 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
   function start(item) {
     running ??= (async () => {
       try {
-        if (!managed && app.isPackaged) mustBeOwn(app.getPath('exe')); // Before a long download, and again before it is installed.
+        if (!managed && app.isPackaged) mustBeOwn(app.getPath('exe'), { version: item.version }); // Before a long download, and again before it is installed.
         set({ state: 'downloading', version: item.version, percent: 0, rate: 0 });
         return await fetch(item);
       } catch (error) {
@@ -268,7 +268,7 @@ function createUpdater({ kit, channel, releaseUrls, busy, shutdown, managed, sta
           set({ state: 'installing', version: ready.version });
           // The folder is shared and time has passed.
           if (!await intact()) throw Object.assign(new Error(`${file} was changed after it was checked`), { key: 'update.damaged' });
-          if (!managed && app.isPackaged) mustBeOwn(app.getPath('exe'));
+          if (!managed && app.isPackaged) mustBeOwn(app.getPath('exe'), { version: ready.version });
           await shutdown();
           if (!managed) break;
           // This app goes on. A tool that was opened just now is waited for again.
