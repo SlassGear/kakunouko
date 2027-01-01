@@ -130,6 +130,21 @@ await scenario('what an update left running is ended', async (folder, into) => {
   await uninstall(folder, '/currentuser');
 });
 
+await scenario('where it goes by itself', async () => {
+  const folder = path.join(process.env.LOCALAPPDATA, 'Programs', NAME);
+  assert.equal(setup('1.0.0'), 0);
+  addMine(folder);
+  for (const args of [[], [`/D=${folder}`]]) {
+    assert.equal(setup('3.0.0', ...args), 0);
+    holds(folder, '3.0.0');
+    assert.equal(setup('1.0.0', ...args), 0);
+    holds(folder, '1.0.0');
+  }
+  assert.equal(setup('3.0.0'), 0);
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+});
+
 await scenario('another folder for the new version', async (folder, into) => {
   assert.equal(setup('1.0.0', into), 0);
   addMine(folder);

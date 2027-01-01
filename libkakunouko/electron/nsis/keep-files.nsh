@@ -258,7 +258,6 @@
     ; $R0: the folder of a version with a list. Its uninstaller looks too, but what the installer says then is an
     ; error that waits for somebody, also in a silent update.
     Function waitUntilFree
-      InitPluginsDir
       StrCpy $R1 "$PLUGINSDIR\older-files.txt"
       CopyFiles /SILENT "$R0\${OWN_LIST}" $R1
       StrCpy $R2 "check"
@@ -393,6 +392,8 @@
 
     ; Runs before the section that replaces the older version.
     Section "-keepFiles"
+      InitPluginsDir
+      SetOutPath $PLUGINSDIR ; It is the program folder until now, which nobody can rename while a process works in it.
       StrCpy $R9 $installMode
       ${if} ${Silent}
       ${andIf} $hasPerMachineInstallation == "1"
