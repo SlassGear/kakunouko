@@ -349,4 +349,7 @@ await scenario('for all users', async (folder, into) => {
   assert.deepEqual(all(folder), [...MINE].sort());
 });
 
+// What the tools run on their own installers.
+if (!process.env.COMPILE_ONLY && !only.length) execFileSync(process.execPath, [path.join(electron, 'nsis/check-installer.mjs'), at('out/Keep-3.0.0.exe'), at('out/Keep-1.0.0.exe'), at('out/Keep-2.0.0.exe')], { stdio: 'inherit' });
+
 rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
