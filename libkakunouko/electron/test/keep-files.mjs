@@ -283,7 +283,7 @@ await scenario('an installer that was interrupted after the older version was un
   assert.deepEqual(all(folder), [...MINE].sort());
   assert.ok(!existsSync(beside(folder)));
   const noted = spawnSync('reg', ['query', `HKCU\\Software\\${id} kept files`], { encoding: 'utf8' }).stdout;
-  assert.ok(noted.includes(away) && !noted.includes(NAME), noted); // That disk may come back.
+  assert.ok(noted.includes(away) && !noted.includes(path.basename(path.dirname(folder))), noted); // That disk may come back.
   execFileSync('reg', ['delete', `HKCU\\Software\\${id} kept files`, '/f']);
   await uninstall(usual, '/currentuser');
 });
