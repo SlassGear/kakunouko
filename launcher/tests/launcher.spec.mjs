@@ -109,7 +109,7 @@ for (const theme of ['light', 'slassgear']) test(`open, install, cancel, repair,
   await expect(await shown('Rift Frame')).toContainText('需要修复');
   await button('管理', await shown('Rift Frame')).click();
   await button('检查并修复').click();
-  await button('用下载的文件替换').click(); // Somebody wrote the file, so it takes a second yes.
+  await button('下载新文件，旧文件改名保留').click(); // Somebody wrote the file, so it takes a second yes.
   await expect.poll(() => existsSync(model) && readFileSync(model).equals(good)).toBe(true);
   await button('开始体检').click();
   await expect(region('体检')).toContainText('main 已就绪');
