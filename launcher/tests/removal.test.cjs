@@ -67,7 +67,10 @@ test('what is not from the package of the tool is seen, whatever it is', t => {
   write('Deck', 'locales', 'zh-CN.pak');
   assert.deepEqual(foreignIn(program), []);
   const theirs = [write('Deck', 'Rift Frame', 'Rift Frame.exe'), write('Deck', 'x.safetensors'), write('Deck', 'tape-deck', 'song.wav'), write('Deck', 'notes.txt'), write('Deck', 'version', 'x'), write('Deck', 'voices.pak', 'x')].map(file => at('Deck', path.relative(at('Deck'), file).split(path.sep)[0]));
-  assert.deepEqual(foreignIn(program).sort(), theirs.sort());
+  const deeper = [write('Deck', 'resources', 'models', 'm.bin'), write('Deck', 'locales', 'song.mp3')];
+  assert.deepEqual(foreignIn(program).sort(), [...theirs, path.dirname(deeper[0]), deeper[1]].sort());
+  write('Deck', 'resources', 'installed-files.txt'); // Its uninstaller deletes nothing else.
+  assert.deepEqual(foreignIn(program), []);
 });
 
 test('files that could not be deleted are told, and an empty folder goes', t => {

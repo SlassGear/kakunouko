@@ -54,6 +54,7 @@
       "catalog.json",
       "package.json",
       "kit/index.cjs",
+      "kit/program-folder.cjs",
       "branding/icon.png",
       "!node_modules/**"
     ],
@@ -70,7 +71,9 @@
       "icon": "branding/icon.png",
       "target": [{ "target": "nsis", "arch": ["x64"] }]
     },
+    "afterPack": "kit/nsis/installed-files.cjs",
     "nsis": {
+      "include": "kit/nsis/keep-files.nsh",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true

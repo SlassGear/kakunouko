@@ -1,0 +1,193 @@
+// Real installers of a tiny program: whatever the user keeps in its folder survives updates and uninstalling, also when the
+// installed version would delete it. Installs into the current user's account on Windows, so it is for CI.
+// Elsewhere it needs `WINE`, a wine program, and an empty WINEPREFIX.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url), electron = path.dirname(import.meta.dirname), windows = process.platform === 'win32';
+const temp = mkdtempSync(path.join(process.env.TEST_TEMP ?? process.env.RUNNER_TEMP ?? os.tmpdir(), 'keep-')), at = (...parts) => path.join(temp, ...parts);
+const wine = process.env.WINE, NAME = 'Keep Test', EXE = `${NAME}.exe`, UNINSTALL = `Uninstall ${EXE}`;
+if (!windows && !wine) throw new Error('This test needs Windows or wine');
+const real = file => (windows ? file : `Z:${file.replaceAll('/', '\\')}`);
+/** NSIS takes the rest of the line after /D= as it is. Returns the exit code. */
+function run(file, args) {
+  const answer = windows ? spawnSync(file, args, { windowsVerbatimArguments: true, stdio: 'inherit', timeout: 120_000 }) : spawnSync(wine, [file, ...args], { stdio: 'inherit', timeout: 120_000 });
+  if (answer.error) throw answer.error;
+  return answer.status;
+}
+const write = (file, text = path.basename(file)) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
+const until = async (what, ready) => { for (const end = Date.now() + 60_000; !await ready();) { if (Date.now() > end) throw new Error(`Not in time: ${what}`); await new Promise(resolve => setTimeout(resolve, 200)); } };
+
+write(at('app/go.mod'), 'module keep\n');
+write(at('app/main.go'), 'package main\n\nimport "time"\n\nfunc main() { time.Sleep(time.Hour) }\n');
+execFileSync('go', ['build', '-ldflags', '-s -w', '-o', at('app.exe'), '.'], { cwd: at('app'), stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' } });
+write(at('project/installer/earlier-files.txt'), 'resources/studio/only-1.0.0.txt\n');
+const PACKED = version => ['ffmpeg.dll', 'locales/en.pak', 'resources/app.asar', 'resources/studio/a.txt', 'resources/studio/sub/部件 b.txt', `resources/studio/only-${version}.txt`];
+
+/** Version 1.0.0 is made like those from before: its uninstaller empties the folder. */
+async function build(version) {
+  const folder = at('unpacked', version), old = version === '1.0.0';
+  for (const file of PACKED(version)) write(path.join(folder, file), `${version} ${file}`);
+  write(path.join(folder, EXE), readFileSync(at('app.exe')));
+  if (!old) await require('../nsis/installed-files.cjs')({ appOutDir: folder, electronPlatformName: 'win32', packager: { projectDir: at('project') } });
+  write(at('project/package.json'), JSON.stringify({ name: 'kakunouko-keep-test', version, main: 'main.cjs', author: 'SlassGear', description: 'test', build: {
+    appId: 'io.github.slassgear.kakunouko-keep-test', productName: NAME, artifactName: 'Keep-${version}.${ext}', electronVersion: '45.5.0', npmRebuild: false,
+    directories: { output: at('out') }, win: { target: ['nsis'], signAndEditExecutable: false },
+    nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, differentialPackage: false, ...(old ? {} : { include: path.join(electron, 'nsis/keep-files.nsh') }) } } }));
+  execFileSync(process.execPath, [require.resolve('electron-builder/cli.js'), '--win', '--x64', '--publish', 'never', '--project', at('project'), '--prepackaged', folder],
+    { stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+}
+for (const version of ['1.0.0', '2.0.0', '3.0.0']) await build(version);
+
+const setup = (version, ...args) => run(at('out', `Keep-${version}.exe`), ['/S', ...args]);
+const MINE = ['songs/我的 歌.mp3', 'songs/deep/er/b.mp3', 'notes.txt', 'Models/model.safetensors', 'resources/mine.bin', 'resources/studio/sub/mine.txt', 'resources/models/m.bin', 'locales/mine.pak'];
+const addMine = (folder, more = []) => { for (const file of [...MINE, ...more]) write(path.join(folder, file), `mine ${file}`); mkdirSync(path.join(folder, 'empty'), { recursive: true }); chmodSync(path.join(folder, 'notes.txt'), 0o444); };
+const all = folder => (existsSync(folder) ? readdirSync(folder, { recursive: true, withFileTypes: true }).filter(row => !row.isDirectory()).map(row => path.relative(folder, path.join(row.parentPath, row.name)).replaceAll('\\', '/')).sort() : []);
+const kept = (folder, files = MINE) => { for (const file of files) assert.equal(readFileSync(path.join(folder, file), 'utf8'), `mine ${file}`); assert.ok(existsSync(path.join(folder, 'empty')), 'an empty folder of the user'); };
+/** Exactly this version and what is the user's are there, and nothing is left next to the folder. */
+function holds(folder, version, mine = MINE) {
+  const own = [...PACKED(version), EXE, UNINSTALL, ...(version === '1.0.0' ? [] : ['resources/installed-files.txt'])];
+  assert.deepEqual(all(folder).filter(file => !['resources/elevate.exe', 'uninstallerIcon.ico'].includes(file)), [...own, ...mine].sort());
+  for (const file of PACKED(version)) assert.equal(readFileSync(path.join(folder, file), 'utf8'), `${version} ${file}`);
+  if (mine.length) kept(folder, mine);
+  assert.deepEqual(readdirSync(path.dirname(folder)).filter(name => name.includes('(kept files)')), []);
+}
+const reg = (...args) => spawnSync(windows ? 'reg' : wine, [...(windows ? [] : ['reg']), ...args], { encoding: 'utf8' });
+const entries = () => ['HKCU', 'HKLM'].filter(root => reg('query', `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, '/s', '/f', NAME, '/d', '/reg:64').stdout.includes(UNINSTALL));
+/** Like Windows does it. The uninstaller goes on in a copy of itself. */
+async function uninstall(folder, ...args) {
+  run(path.join(folder, UNINSTALL), [...args, '/S']);
+  await until('uninstalled', () => !existsSync(path.join(folder, UNINSTALL)) && entries().length === 0);
+}
+const say = text => console.log(`ok  ${text}`);
+const only = process.argv.slice(2);
+async function scenario(name, act) {
+  if (only.length && !only.some(part => name.includes(part))) return;
+  const folder = at(name.replaceAll(/\W+/g, '-'), '我的 Keep Test');
+  mkdirSync(path.dirname(folder), { recursive: true });
+  await act(folder, `/D=${real(folder)}`);
+  say(name);
+}
+
+await scenario('an empty folder is gone in the end', async (folder, into) => {
+  assert.equal(setup('2.0.0', into), 0);
+  holds(folder, '2.0.0', []);
+  write(path.join(folder, 'resources/studio/sub/__pycache__/x.pyc'));
+  await uninstall(folder, '/currentuser');
+  await until('the folder is gone', () => !existsSync(folder));
+});
+
+await scenario('from the old uninstaller to the new one, back and out', async (folder, into) => {
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  assert.equal(setup('2.0.0', '--updated'), 0);
+  holds(folder, '2.0.0');
+  assert.equal(setup('3.0.0', '--updated'), 0);
+  holds(folder, '3.0.0');
+  assert.equal(setup('1.0.0', '--updated'), 0); // Going back. Only the old uninstaller is a danger, not the old installer.
+  holds(folder, '1.0.0');
+  assert.equal(setup('3.0.0'), 0);
+  holds(folder, '3.0.0');
+  assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', '--delete-app-data', `_?=${real(folder)}`]), 0);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+  assert.deepEqual(all(folder), [...MINE].sort());
+});
+
+await scenario('a file in use stops it before anything changes', async (folder, into) => {
+  for (const version of ['1.0.0', '2.0.0']) {
+    assert.equal(setup(version, into), 0);
+    addMine(folder);
+    const program = spawn(windows ? path.join(folder, EXE) : wine, windows ? [] : [path.join(folder, EXE)], { stdio: 'ignore' });
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    if (version === '2.0.0') { // Uninstalling ends a program that runs, so something else has to hold a file.
+      program.kill();
+      if (!windows) { run('taskkill', ['/F', '/IM', EXE]); }
+      const holder = windows && spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${path.join(folder, 'resources/app.asar')}', 'Open', 'Read', 'None'); Write-Output held; Start-Sleep 600`], { stdio: ['ignore', 'pipe', 'inherit'] });
+      if (holder) {
+        await new Promise(resolve => holder.stdout.once('data', resolve));
+        assert.notEqual(setup('3.0.0'), 0);
+        assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', `_?=${folder}`]), 0);
+        holder.kill();
+        await new Promise(resolve => holder.once('close', resolve));
+        holds(folder, version);
+      }
+    } else {
+      assert.notEqual(setup('3.0.0'), 0);
+      if (windows) program.kill(); else run('taskkill', ['/F', '/IM', EXE]);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      holds(folder, version);
+    }
+    assert.equal(setup('3.0.0'), 0);
+    holds(folder, '3.0.0');
+    await uninstall(folder, '/currentuser');
+    kept(folder);
+  }
+});
+
+await scenario('another folder for the new version', async (folder, into) => {
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  const other = `${folder} 2`;
+  write(path.join(other, 'songs/我的 歌.mp3'), 'another song');
+  assert.equal(setup('3.0.0', `/D=${real(other)}`), 0);
+  assert.deepEqual(all(folder), [...MINE].sort());
+  kept(folder);
+  assert.equal(readFileSync(path.join(other, 'songs/我的 歌.mp3'), 'utf8'), 'another song');
+  await uninstall(other, '/currentuser');
+  assert.deepEqual(all(other), ['songs/我的 歌.mp3']);
+});
+
+await scenario('an installer that was interrupted', async (folder, into) => {
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  renameSync(folder, `${folder} (kept files) 1`); // Ended after the first step.
+  write(path.join(folder, 'songs/我的 歌.mp3'), 'the same name'); // Nothing is replaced by anything.
+  assert.equal(setup('3.0.0', into), 0);
+  const rest = MINE.filter(file => file !== 'songs/我的 歌.mp3');
+  kept(folder, rest);
+  assert.equal(readFileSync(path.join(folder, 'songs/我的 歌.mp3'), 'utf8'), 'the same name');
+  assert.deepEqual(all(`${folder} (kept files) 1`), ['songs/我的 歌.mp3']);
+  await uninstall(folder, '/currentuser');
+  kept(folder, rest);
+});
+
+await scenario('a link in the place of the folder, and one in it', async (folder, into) => {
+  const place = at('disk', NAME), library = at('library');
+  write(path.join(library, 'c.mp3'), 'mine');
+  mkdirSync(place, { recursive: true });
+  symlinkSync(place, folder, 'junction');
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(place);
+  symlinkSync(library, path.join(place, 'library'), 'junction');
+  for (const version of ['2.0.0', '3.0.0']) {
+    assert.equal(setup(version), 0);
+    kept(place);
+    assert.ok(existsSync(path.join(place, EXE)));
+    assert.equal(readFileSync(path.join(folder, 'library/c.mp3'), 'utf8'), 'mine');
+  }
+  await uninstall(folder, '/currentuser');
+  kept(place);
+  assert.equal(readFileSync(path.join(library, 'c.mp3'), 'utf8'), 'mine');
+});
+
+await scenario('for all users', async (folder, into) => {
+  assert.equal(setup('1.0.0', '/allusers', into), 0);
+  assert.deepEqual(entries(), ['HKLM']);
+  addMine(folder);
+  assert.equal(setup('2.0.0', '--updated'), 0);
+  assert.deepEqual(entries(), ['HKLM']);
+  holds(folder, '2.0.0');
+  assert.equal(setup('3.0.0', '/allusers'), 0);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/allusers');
+  kept(folder);
+  assert.deepEqual(all(folder), [...MINE].sort());
+});
+
+rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });

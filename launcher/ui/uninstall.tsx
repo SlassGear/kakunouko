@@ -119,7 +119,7 @@ export function UninstallDialog({ app, uninstaller, tasks, here, windows, onTask
           <div className="flex flex-wrap gap-2 empty:hidden">{look.movable && <Button onClick={onMove}>{t('uninstallMove')}</Button>}{!manual && reveal}</div>
         </div>}
         {manual ? <><p>{t(folder ? 'uninstallByHand' : 'uninstallFileByHand')}</p><Path>{look.part}</Path></> : <dl className="space-y-3 rounded-xl border border-border p-4 leading-relaxed">
-          <Row name={t(look.way === 'trash' ? 'toTrash' : 'goes')}><p>{t('program')}</p><Path>{look.part}</Path>{folder && <p className="font-medium">{t('goesToo')}</p>}</Row>
+          <Row name={t(look.way === 'trash' ? 'toTrash' : 'goes')}><p>{t('program')}</p><Path>{look.part}</Path>{folder && <p className="font-medium">{t(look.keeps ? 'goesOwn' : 'goesToo')}</p>}</Row>
           {!look.inside.length && <Row name={t('stays')}><p>{t(size > 0 ? 'staysWith' : 'staysAll', { size: bytes(size) })}</p></Row>}
         </dl>}
         {look.unread && <Trouble problem={look.unread} locale={locale}><p className="w-full">{t('uninstallUnread')}</p><Button onClick={() => setTurn(turn + 1)}>{t('retry')}</Button></Trouble>}

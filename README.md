@@ -78,6 +78,20 @@ go build ./cmd/kakunouko
 | `@slassgear/libkakunouko-electron` | 主进程调用 `kakunouko`；应用自身的更新和退回（NSIS、AppImage） |
 | `@slassgear/libkakunouko-react` | “环境与模型”设置页和更新提示，中英文。应用实现 `Bridge` 和 `Updates` 两个接口 |
 
+electron-builder 默认的 Windows 安装包在更新和卸载时清空整个安装文件夹，连同用户放进去的歌曲和模型。工具的打包配置必须加上 Electron 包里的这两项：
+
+```json
+"afterPack": "node_modules/@slassgear/libkakunouko-electron/nsis/installed-files.cjs",
+"nsis": { "include": "node_modules/@slassgear/libkakunouko-electron/nsis/keep-files.nsh", "oneClick": false, "perMachine": false }
+```
+
+- 安装包里会有一份文件清单 `resources/installed-files.txt`，更新和卸载只删清单里的文件；有文件被占用时，什么也不删就停下。
+- 已经装着的旧版没有清单，它的卸载程序仍会清空文件夹。所以新安装包先把整个文件夹改名为 `<文件夹> (kept files) 1`，装好后把清单以外的内容放回原处；中途断电的，下次安装时放回。同名文件不覆盖，留在改名后的文件夹里。
+- 只有旧版才有的文件写进工具的 `installer/earlier-files.txt`（每行一个路径），否则会当作用户的文件留下。
+- 工具已有自己的 `include` 时，在里面 `!include` 这一份；`customHeader`、`customInit`、`customUnInit`、`customInstall` 和 `customRemoveFiles` 已被它使用。
+
+没有这份清单的旧版由 `createUpdater` 把关：安装文件夹里有不属于安装包的内容就不更新，报 `update.inside`。
+
 React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`border` 等），需要在样式里加一行 `@source`，指向包内的 `dist`。
 
 ```
@@ -144,7 +158,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 - Ctrl K 搜索工具、离线包、页面和外观。
 - 下载、校验、更新都由 `kakunouko` 和上面的客户端完成，和工具自己做没有区别，两边同时安装同一项也只下载一次。
 - 安装工具用的也是更新记录，同样只认 SHA-512。默认装到 Windows 的 `%LOCALAPPDATA%\Programs\<工具>` 或 Linux 的 `~/Applications`，可以改；那里已经有东西时不覆盖。能安装的工具在 `launcher/catalog.json` 里有 `program`（安装后的程序名，安装包的 appId 须为 `io.github.slassgear.<app>`）；`lock` 是安装包里组件清单的位置（`lockSince` 是从哪个版本起可用），有它就能在工具第一次打开前管理模型。启动器记下自己装了什么，Windows 上还读系统的安装登记，所以不集成 kit 的工具也能打开和更新，只是模型在工具自己的界面里管理。
-- 卸载只删程序，不删共用内容。Windows 上运行工具自带的卸载程序，它会删除整个安装文件夹，并结束正在运行的工具，所以先确认：系统登记的位置就是这个工具、它已经关闭、文件夹里没有不属于安装包的东西（存放位置、模型、项目、其他工具、链接），有就列出来，不卸载。更新也会清空这个文件夹，所以有不属于安装包的东西时同样不更新。为所有用户安装的会打开它自己的卸载窗口。Linux 的 AppImage 移到回收站。其他安装方式只显示位置。
+- 卸载只删程序，不删共用内容。Windows 上运行工具自带的卸载程序，它会结束正在运行的工具，所以先确认系统登记的位置就是这个工具、它已经关闭。工具带有[文件清单](#集成)时只删清单里的文件，其余留下。没有清单的旧版会清空整个安装文件夹，所以里面有不属于安装包的东西（存放位置、模型、项目、其他工具、链接）就列出来，既不卸载也不更新。为所有用户安装的会打开它自己的卸载窗口。Linux 的 AppImage 移到回收站。其他安装方式只显示位置。
 - 更新记录的地址写在 `launcher/releases.json`，启动器自己用 `kakunouko-launcher`。没有写的、以及 `launcher/catalog.json` 里标为 `paused`（监修中）的不检查更新，也不能安装，只给出官网链接。
 
 ```

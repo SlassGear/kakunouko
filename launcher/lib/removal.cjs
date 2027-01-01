@@ -1,10 +1,11 @@
-// Uninstalling a tool. The uninstaller of a tool deletes its whole folder and ends the tool if it runs,
-// so everything that could be lost is looked at right before.
+// Uninstalling a tool. Its uninstaller ends the tool if it runs, and deletes the whole folder unless it was built
+// with the kit's keep-files.nsh, so everything that could be lost is looked at right before.
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { problem, targetOf, cleanEnvironment } = require('./tools.cjs');
+const { foreignIn, keepsFiles } = require('../kit/program-folder.cjs');
 
 const windows = process.platform === 'win32';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -61,15 +62,6 @@ function linksIn(folder) {
   });
 }
 
-/** What Electron's package and its installer put next to a program on Windows, and what Windows itself adds. */
-const FOLDERS = ['resources', 'locales'], FILES = [/^uninstall .+\.exe$/, /\.(dll|pak)$/, /^(icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|v8_context_snapshot\.bin|snapshot_blob\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/];
-/** What somebody else put into the folder of a program, as songs, models or another tool. */
-function foreignIn(program) {
-  const own = [path.basename(program), path.basename(uninstallerOf(program))].map(name => name.toLowerCase());
-  const known = row => { const name = row.name.toLowerCase(); return row.isDirectory() ? FOLDERS.includes(name) : row.isFile() && (own.includes(name) || FILES.some(one => one.test(name))); };
-  return fs.readdirSync(path.dirname(program), { withFileTypes: true }).filter(row => !known(row)).map(row => path.join(path.dirname(program), row.name));
-}
-
 /** What the uninstaller could not delete, as files that something else has open: the folder, or '' without any. */
 function leftOf(folder) {
   try {
@@ -119,4 +111,4 @@ async function remove(program, way, { trash, entries, run = spawn, working = uni
   throw problem('remove.unfinished', 'The uninstaller did not finish in time', { path: program });
 }
 
-module.exports = { wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove };
+module.exports = { wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove };

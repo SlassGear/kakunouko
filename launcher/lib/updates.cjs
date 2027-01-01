@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { ALONE } = require('./sessions.cjs');
 const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
-const { foreignIn } = require('./removal.cjs');
+const { mustBeOwn } = require('../kit/program-folder.cjs');
 
 const NOTHING = '0.0.0'; // Older than every release.
 const TARGET = process.arch !== 'x64' ? '' : { win32: 'windows-x64-nsis', linux: 'linux-x64-appimage' }[process.platform] ?? '';
@@ -15,12 +15,6 @@ async function sha512Of(file) {
   const hash = createHash('sha512');
   for await (const block of createReadStream(file)) hash.update(block);
   return hash.digest('base64');
-}
-
-/** On Windows an update deletes the whole folder of the old version, with all that somebody put there. */
-function mustBeOwn(tool, foreign = process.platform === 'win32' ? foreignIn : () => []) {
-  const files = foreign(tool.path);
-  if (files.length) throw problem('update.inside', files.join('\n'), { path: path.dirname(tool.path), names: files.map(file => path.basename(file)).join(', ') });
 }
 
 /** Puts the checked installer in the place of the tool. On Windows it also starts the tool. */
@@ -84,7 +78,7 @@ class Updates {
         if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
         return await isRunning(tool.path) ? 'tool-open' : null;
       },
-      shutdown: self ? async () => { if (this.own.path) this.mustBeOwn(this.own); await this.own.shutdown(); } : async () => {},
+      shutdown: self ? async () => { if (this.own.path) this.mustBeOwn(this.own.path); await this.own.shutdown(); } : async () => {},
       managed: self ? undefined : fresh ? {
         version: () => NOTHING,
         target: TARGET,
@@ -107,7 +101,7 @@ class Updates {
         install: async (file, sha512, still) => {
           const tool = this.find(app), { version } = updater.state;
           // Holding may have waited for a whole move.
-          if (await this.hold(app, async () => await still() && (this.mustBeOwn(tool), await install(tool, file, sha512), true)) === false) return false;
+          if (await this.hold(app, async () => await still() && (this.mustBeOwn(tool.path), await install(tool, file, sha512), true)) === false) return false;
           await this.installed(app, { path: tool.path, version });
           await this.after(app);
           return undefined;
@@ -159,7 +153,7 @@ class Updates {
 
   download(app) {
     const now = app === this.own.app ? this.own : this.find(app);
-    if (now?.path) this.mustBeOwn(now); // Before a long download.
+    if (now?.path) this.mustBeOwn(now.path); // Before a long download.
     return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download());
   }
   async prepareGoBack(app) {

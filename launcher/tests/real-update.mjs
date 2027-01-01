@@ -15,6 +15,8 @@ import { _electron as electron, expect } from '@playwright/test';
 const OWN = 'kakunouko-launcher', OLD = '0.0.1';
 const TAPE_DECK = ['v0.4.0-preview.1', 'Tape-Deck-0.4.0-preview.1-']; // The first one that a launcher can manage.
 const PREVIOUS = ['launcher-v0.1.1', 'Kakunouko-Launcher-0.1.1-']; // What users have when the next one goes online.
+/** Built like the versions from before keep-files.nsh: an update or uninstalling empties the whole folder. */
+const EMPTIES = { afterPack: null, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true } };
 const live = process.argv.includes('--live'), windows = process.platform === 'win32';
 const here = path.dirname(import.meta.dirname), target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
 const suffix = windows ? '.exe' : '.AppImage', shots = path.join(here, 'test-screenshots');
@@ -158,15 +160,15 @@ async function askToUninstall(page, name) {
   return dialog;
 }
 const UNINSTALL = /^(卸载|Uninstall)$/;
-/** Uninstalls a closed tool, and looks whether everything is gone but what tools share. */
-async function uninstallFrom(page, name, app, program) {
+/** Uninstalls a closed tool, and looks whether everything is gone but what tools share, and `mine`, what the user put into its folder. */
+async function uninstallFrom(page, name, app, program, mine) {
   if (windows) { expect((await entries(app)).map(entry => [entry.path, entry.all])).toEqual([[program, false]]); expect(shortcuts(name).length).toBeGreaterThan(0); }
   const dialog = await askToUninstall(page, name);
   await expect(dialog).toContainText(windows ? path.dirname(program) : program);
   await page.screenshot({ path: path.join(shots, `real-uninstall-${app}-${process.platform}.png`) });
   await dialog.getByRole('button', { name: UNINSTALL }).click({ timeout: 60_000 });
   await expect(page.getByRole('status').filter({ hasText: /已卸载|was uninstalled/ })).toBeVisible({ timeout: 150_000 });
-  expect(windows ? existsSync(path.dirname(program)) && ['the folder', ...readdirSync(path.dirname(program), { recursive: true })] : existsSync(program)).toBe(false);
+  expect(windows ? existsSync(path.dirname(program)) && readdirSync(path.dirname(program), { recursive: true }).sort() : existsSync(program)).toEqual(mine ?? false);
   if (windows) { expect(await entries(app)).toEqual([]); expect(shortcuts(name)).toEqual([]); }
   await expect(page.getByRole('listitem', { name }).getByRole('button', { name: /^(安装|Install)$/ })).toBeVisible({ timeout: 60_000 });
   say(`${name} was uninstalled`);
@@ -223,17 +225,20 @@ async function wizard(installer, launcher) {
   }
 }
 
+let next; // An installer of the tool that keeps what the user put into its folder.
 const DOWNLOAD = /^(下载更新|Download)/, INSTALL = /^(重启并安装|Restart and install)$/;
 try {
   const version = await offer();
   say(`offered: ${version}`);
   if (!live) { // Before the other build, which may reuse nothing of this one.
-    const tool = build('tool', '9.0.0', { appId: 'io.github.slassgear.tape-deck', productName: 'Tape Deck', artifactName: 'Tool-${version}.${ext}', win: { ...pack.build.win, executableName: 'Tape Deck' } },
+    const tool = (folder, version, more) => build(folder, version, { appId: 'io.github.slassgear.tape-deck', productName: 'Tape Deck', artifactName: 'Tool-${version}.${ext}', win: { ...pack.build.win, executableName: 'Tape Deck' }, ...more },
       [{ from: 'components.json', to: json(path.join(here, 'catalog.json')).tools.find(row => row.app === 'tape-deck').lock.replace('resources/', '') }]);
-    cpSync(tool, at('site', path.basename(tool)));
-    record('tool.json', 'tape-deck', path.basename(tool), '9.0.0');
+    const first = tool('tool', '9.0.0', EMPTIES);
+    cpSync(first, at('site', path.basename(first)));
+    record('tool.json', 'tape-deck', path.basename(first), '9.0.0');
+    if (windows) next = tool('next', '9.1.0');
   }
-  const launcher = install(live ? await released('kakunouko', PREVIOUS) : build('old', OLD), 'My Launcher', `${OWN}.exe`);
+  const launcher = install(live ? await released('kakunouko', PREVIOUS) : build('old', OLD, EMPTIES), 'My Launcher', `${OWN}.exe`);
   say(`installed ${live ? PREVIOUS[0] : OLD}`);
   if (!live) {
     const first = await open(launcher), userData = await first.app.evaluate(({ app }) => app.getPath('userData'));
@@ -250,15 +255,18 @@ try {
     await expect(again.page.getByRole('main')).toContainText(program);
     say('it is still known');
     if (windows) {
-      const songs = path.join(path.dirname(program), 'songs.txt');
-      writeFileSync(songs, 'x');
-      execFileSync(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), ['--updated', '/S']);
-      expect(existsSync(program)).toBe(true);
-      say(`an update ${existsSync(songs) ? 'keeps' : 'deletes'} what is not its own`); // Which is why the launcher looks first.
-      rmSync(songs, { force: true });
       await keepsModels(again.page, 'Tape Deck', program);
-    }
-    await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program);
+      const mine = ['resources\\models', 'resources\\models\\m.bin', '我的 songs', '我的 songs\\a.mp3'];
+      for (const file of [mine[1], mine[3]]) { mkdirSync(path.dirname(path.join(path.dirname(program), file)), { recursive: true }); writeFileSync(path.join(path.dirname(program), file), file); }
+      // By hand, and with the old uninstaller, which empties the folder.
+      execFileSync(next, ['/S']);
+      for (const file of [mine[1], mine[3]]) expect(readFileSync(path.join(path.dirname(program), file), 'utf8')).toBe(file);
+      expect(readdirSync(path.dirname(path.dirname(program)))).toEqual([path.basename(path.dirname(program))]);
+      say('an update keeps songs and models in its folder');
+      await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program, ['resources', ...mine]);
+      for (const file of [mine[1], mine[3]]) expect(readFileSync(path.join(path.dirname(program), file), 'utf8')).toBe(file);
+      say('so does uninstalling');
+    } else await uninstallFrom(again.page, 'Tape Deck', 'tape-deck', program);
     stopAll();
     if (windows) await wizard(at('site', readdirSync(at('site')).find(name => name.startsWith('Tool-'))), launcher);
     await new Promise(resolve => setTimeout(resolve, 1000));

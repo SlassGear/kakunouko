@@ -7,7 +7,7 @@ const { Sessions, ALONE } = require('./lib/sessions.cjs');
 const { Tasks } = require('./lib/tasks.cjs');
 const { Settings, sourceOf } = require('./lib/settings.cjs');
 const { Installs, reaches, defaultFolder, programIn, mustBeFree, setUp, entriesOf } = require('./lib/installs.cjs');
-const { wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('./lib/removal.cjs');
+const { wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove } = require('./lib/removal.cjs');
 const { Updates, install, TARGET } = require('./lib/updates.cjs');
 const { problem, sharedRoot, listTools, lockOf, listsInReach, tidy, featuresOf, isRunning, repairClosed, cleanEnvironment } = require('./lib/tools.cjs');
 
@@ -144,9 +144,10 @@ async function removalOf(name) {
   if (!connected) throw problem('tool.offline', `${program} is not connected`, { folder: path.dirname(program) });
   if (sharing()) throw problem('remove.busy', 'The shared folders are in use'); // Or this would wait for hours.
   const way = wayOf(program, await entriesOf(name, app.getPath('userData'))), part = ownPart(program);
+  const keeps = process.platform === 'win32' && part !== program && keepsFiles(program);
   // Without an answer nobody knows what would be deleted, so nothing is.
-  const found = part === program ? {} : await placesIn(program).catch(error => ({ unread: plain(error) }));
-  return { way, path: program, part, inside: [], movable: false, unread: null, ...found, running: await isRunning(program) };
+  const found = part === program || keeps && way !== 'manual' ? {} : await placesIn(program).catch(error => ({ unread: plain(error) }));
+  return { way, path: program, part, keeps, inside: [], movable: false, unread: null, ...found, running: await isRunning(program) };
 }
 
 /** Uninstalls the tool in the way that the user agreed to. Null: the user closed its uninstaller. */
