@@ -446,6 +446,9 @@ func (v *view) ours(c lock.Component) (State, string) {
 		if err == nil && json.Unmarshal(data, &receipt) == nil && receipt.Digest == c.Digest() && complete(c, folder) {
 			return Ready, folder
 		}
+		if err != nil && !exists(filepath.Join(folder, filesName)) {
+			continue // Cleaned, with files of others left in it.
+		}
 		best, where = Damaged, folder
 	}
 	return best, where
