@@ -111,11 +111,11 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - name: Update and go back
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:update
       - name: What the user keeps in the program folder
         if: runner.os == 'Windows'
         run: npm run test:keep
+      - name: Update and go back
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:update
       - name: Update another tool
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:managed
 

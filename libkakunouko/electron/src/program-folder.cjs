@@ -2,13 +2,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** What the packages of the SG tools, Electron and the installer bring, and what Windows itself adds, by folder. */
+/** What Electron's package and the installer put next to a program, and what Windows itself adds. */
+const FILES = /^(uninstall .+\.exe|.+\.(dll|pak)|icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/;
+/** By folder: whether an entry came with the program. A tool may bring any file in `resources`, but only these folders. */
 const KNOWN = {
-  '': /^(resources|locales|uninstall .+\.exe|.+\.(dll|pak)|icudtl\.dat|(v8_context_)?snapshot(_blob)?\.bin|vk_swiftshader_icd\.json|chrome_crashpad_handler\.exe|version|license(\.electron)?\.txt|licenses\.chromium\.html|uninstallericon\.ico|desktop\.ini|thumbs\.db)$/,
-  locales: /^.+\.pak$/,
-  resources: /^(app\.asar(\.unpacked)?|app-update\.yml|elevate\.exe|studio|bin|cli-path\.ps1|(components|releases)\.json|third_party\.txt|license(-vi\.md)?)$/,
+  '': (name, row) => (row.isDirectory() ? ['resources', 'locales'].includes(name) : row.isFile() && FILES.test(name)),
+  locales: (name, row) => row.isFile() && name.endsWith('.pak'),
+  resources: (name, row) => (row.isDirectory() ? ['studio', 'bin', 'app.asar.unpacked', 'app'].includes(name) : row.isFile()),
 };
-const FOLDERS = /^(resources|locales|app\.asar\.unpacked|studio|bin)$/;
 
 /** Whether the uninstaller of this version was built with nsis/keep-files.nsh: it deletes only what its list names. */
 const keepsFiles = program => fs.existsSync(path.join(path.dirname(program), 'resources/installed-files.txt'));
@@ -22,8 +23,7 @@ function foreignIn(program) {
   if (keepsFiles(program)) return [];
   return Object.entries(KNOWN).flatMap(([part, known]) => (fs.existsSync(path.join(folder, part)) ? fs.readdirSync(path.join(folder, part), { withFileTypes: true }) : []).filter(row => {
     const name = row.name.toLowerCase();
-    if (!part && name === path.basename(program).toLowerCase()) return !row.isFile();
-    return !known.test(name) || !(FOLDERS.test(name) ? row.isDirectory() : row.isFile());
+    return !known(name, row) && !(!part && row.isFile() && name === path.basename(program).toLowerCase());
   }).map(row => path.join(folder, part, row.name)));
 }
 
