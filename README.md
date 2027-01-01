@@ -42,7 +42,7 @@ go build ./cmd/kakunouko
 
 - `unpacked_size`：可选，解压后的大小，用于检查空间；不写时按压缩包的两倍估计。
 
-目录名里的摘要只由文件内容算出，所以两个工具锁定相同内容时共用一份，应用升级而内容没变时不用重下。运行包安装后不能改写。
+目录名里的摘要只由文件内容算出，所以两个工具锁定相同内容时共用一份，应用升级而内容没变时不用重下。应用不能改写装好的运行包。
 
 ## 共用目录
 
@@ -63,7 +63,9 @@ go build ./cmd/kakunouko
 - 用户指定的模型文件被删除（它的文件夹还在）就算没有安装；磁盘不在才报 `location.offline`。
 - 搬移先复制、校验并写入磁盘，等其他工具都退出后才切换并删除原件。随时中断都不丢内容，两处都会读取；再次搬到同一位置就继续。
 - 搬移时留在原处的：用户自己放入的模型（除非要求一起搬）、内容与正式文件对不上的 `.moving-*`、期间改动过的文件、指向别处的链接、其他位置的文件夹。新位置里有指回原文件夹的链接时报 `move.linked`，不改动任何文件。
-- 下载的临时文件（`.part`）和解压目录都在目标文件夹所在的磁盘。
+- 不删除也不覆盖用户的文件。运行包文件夹里只有列在 `.slassgear-files.json` 中、大小相符、安装后没有改动过的文件（以及它们的 `__pycache__`）算我们的；模型要由 kakunouko 安装，并且大小和修改时间没变。分不清的都保留。
+- 替换运行包时，别人放进去的文件回到新运行包的同一路径；那里已有文件的（例如改过的配置）放到旁边的 `<运行包>-kept`。清理运行包后，别人的文件留在原处。
+- 下载的临时文件（`.part`）和解压目录都在目标文件夹所在的磁盘。以前留下的 `.part` 会接着下载；内容不对时改名为 `.part-kept`，因为它可能是其他程序的。
 - 不同版本的工具会同时使用这些文件，所以格式只能增加字段，不能改动已有的。
 
 ## 集成
@@ -105,7 +107,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | 方法 | 参数 |
 |---|---|
 | `status` | `feature`；`chosen` 表示用户为它指定过文件 |
-| `install`、`repair` | `feature`；修复时 `replace` 允许覆盖用户放入或改动过的模型。替换已安装的运行包要等其他打开的 `kakunouko` 退出，等不到时报 `store.inUse`。同一应用开着的第二个也算，所以修复前只留一个，例如先关掉 worker |
+| `install`、`repair` | `feature`；修复时 `replace` 允许替换用户放入或改动过的模型：新文件下载并校验后，占着位置的旧文件改名为 `<名称>-replaced`，在别处的不动。替换已安装的运行包要等其他打开的 `kakunouko` 退出，等不到时报 `store.inUse`。同一应用开着的第二个也算，所以修复前只留一个，例如先关掉 worker |
 | `path` | `component` |
 | `adopt` | `component`、`folder`：原地沿用旧安装。第一次修复时要下载压缩包来比对；有损坏就在自己的位置装一份新的，不改动旧安装 |
 | `model.choose` | `component`、`path`：使用已有文件，空值取消 |
@@ -117,7 +119,7 @@ React 包使用应用自己的 Tailwind 4 颜色变量（`primary`、`muted`、`
 | `mirrors.get`、`mirrors.set` | `models`、`packs`：设置后只用这个地址 |
 | `bundle.inspect` | `path`：离线包的文件夹 |
 | `bundle.import` | `path`、`model_folder`（用户确认过的位置）、`reference`（模型留在离线包里直接使用） |
-| `bundle.create` | `folder`、`features`、`platform` |
+| `bundle.create` | `folder`、`features`、`platform`。文件夹里已有同名的其他文件时报 `move.conflict`，不覆盖 |
 | `usage` | `locks`（可选）：其他已安装工具的组件清单，它们的新版本可能还没有启动过 |
 | `clean` | `paths`、`locks`（同上）：只删除由 kakunouko 安装且没有工具需要的内容 |
 | `checkup` | `feature` |

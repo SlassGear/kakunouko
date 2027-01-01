@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -404,6 +403,30 @@ func packWork(name string) bool {
 	return name == ".downloads" || strings.HasPrefix(name, ".staging-")
 }
 
+// ourWork reports downloads of packs and half unpacked ones. Others may have something
+// beside them, and a replaced pack has the files of others.
+func ourWork(top, path string) bool {
+	above, name := filepath.Dir(path), filepath.Base(path)
+	if filepath.Dir(above) != top {
+		return false
+	}
+	in := filepath.Base(above)
+	return in == ".downloads" && isDigest(name) || name == "pack" && replacing(in)
+}
+
+// replacing reports the name of a folder in which a pack is unpacked and replaced.
+func replacing(name string) bool {
+	id, ok := strings.CutPrefix(name, ".staging-")
+	n := strings.LastIndexByte(id, '-')
+	return ok && n > 0 && isDigest(id[n+1:])
+}
+
+// isDigest reports the part of a digest that is in names.
+func isDigest(text string) bool {
+	raw, err := hex.DecodeString(text)
+	return err == nil && len(raw) == 8
+}
+
 // inner looks where a link in the folder leads: to something in the same folder, which it
 // describes, or, with a detour through elsewhere, only to its end there.
 func inner(base, folder, to, name string) (l *link, end string) {
@@ -743,8 +766,10 @@ func (m *move) copy(ctx context.Context, u *unit, meter *fetch.Meter) error {
 		return err
 	}
 	u.fresh = true
-	u.there, err = os.Lstat(target)
-	return err
+	if u.there, err = os.Lstat(target); err != nil {
+		return err
+	}
+	return m.announce(ctx, *u) // Now, or after an early end it would look like the user's.
 }
 
 func sizeIn(path string) (total int64) {
@@ -817,7 +842,7 @@ func (m *move) finish(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if err := m.announce(ctx); err != nil {
+	if err := m.announce(ctx, m.units...); err != nil {
 		return err
 	}
 	for i := range m.units {
@@ -834,6 +859,10 @@ func (m *move) finish(ctx context.Context) error {
 	for _, l := range m.links {
 		source, target := m.paths(l.name)
 		if _, err := os.Stat(target); err == nil {
+			if now, err := os.Lstat(source); err == nil && now.Mode().IsRegular() {
+				m.stayed = true // Somebody put a file in its place meanwhile.
+				continue
+			}
 			err = osfs.Remove(source)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -855,12 +884,12 @@ func (m *move) connected() error {
 }
 
 // announce tells what is known about the files also for their new names, before they go.
-func (m *move) announce(ctx context.Context) error {
+func (m *move) announce(ctx context.Context, units ...unit) error {
 	if m.kind != Models {
 		return nil
 	}
 	return m.changeVerified(ctx, func(known map[string]verified) error {
-		for _, u := range m.units {
+		for _, u := range units {
 			source, target := m.paths(u.name)
 			k, ok := known[source]
 			if !ok || !k.matches(u.info) {
@@ -872,6 +901,9 @@ func (m *move) announce(ctx context.Context) error {
 			}
 			if now, ok := known[target]; ok && now.matches(info) && now.SHA256 == k.SHA256 {
 				continue // It may be the user's own there.
+			}
+			if u.there != nil && !u.fresh {
+				k.Installed = false // It was there before, so it may be the user's own.
 			}
 			k.Modified = info.ModTime().UnixNano()
 			known[target] = k
@@ -924,7 +956,9 @@ func (m *move) take(ctx context.Context, u *unit) error {
 		} else if !ok {
 			return m.leave(ctx, u, target)
 		}
-		return discard(ctx, source)
+		ok, err := discard(ctx, source, target, quick)
+		m.stayed = m.stayed || !ok
+		return err
 	}
 	if !unchanged(u.there, there) {
 		m.stayed = true
@@ -959,10 +993,7 @@ func (m *move) rename(ctx context.Context, u *unit, source, target string) (bool
 	if err := m.copy(ctx, u, fetch.NewMeter(nil, fetch.Progress{})); err != nil {
 		return false, osfs.WriteError(m.to.Path, err)
 	}
-	if err := m.syncTargets(); err != nil {
-		return false, err
-	}
-	return false, m.announce(ctx)
+	return false, m.syncTargets()
 }
 
 // swap puts a pack in the place of one that lacks part of it.
@@ -976,6 +1007,13 @@ func (m *move) swap(ctx context.Context, from, target string) error {
 	}
 	if err := rename(ctx, target, aside); err != nil {
 		return err
+	}
+	// Compared long ago: this may have waited for other tools. Nobody writes there now.
+	if ok, err := covers(ctx, from, aside, quick, nil); err != nil || !ok {
+		if err == nil {
+			err = conflict(target)
+		}
+		return errors.Join(err, os.Rename(aside, target))
 	}
 	if err := rename(ctx, from, target); err != nil {
 		return errors.Join(err, os.Rename(aside, target))
@@ -993,7 +1031,10 @@ func (m *move) leave(ctx context.Context, u *unit, target string) error {
 		return nil
 	}
 	if u.info == nil {
-		return discard(ctx, target)
+		// What is only there was put there meanwhile.
+		source, _ := m.paths(u.name)
+		_, err := discard(ctx, target, source, named)
+		return err
 	}
 	if now, err := os.Lstat(target); err != nil || !unchanged(u.there, now) {
 		return nil
@@ -1001,22 +1042,27 @@ func (m *move) leave(ctx context.Context, u *unit, target string) error {
 	return remove(ctx, target)
 }
 
-// discard removes a pack. Half of one must not look like a whole.
-func discard(ctx context.Context, folder string) error {
+// discard removes a pack that whole covers, and reports false when it does not. Half of
+// one must not look like a whole.
+func discard(ctx context.Context, folder, whole string, how care) (bool, error) {
 	aside, err := working(ctx, folder, folder, "", nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := remove(ctx, aside); err != nil {
-		return err
+		return false, err
 	}
 	if err := rename(ctx, folder, aside); err != nil {
-		return err
+		return false, err
+	}
+	// Only now nobody puts anything there any more.
+	if ok, err := covers(ctx, whole, aside, how, nil); err != nil || !ok {
+		return false, errors.Join(err, os.Rename(aside, folder))
 	}
 	if err := osfs.SyncFolder(filepath.Dir(folder)); err != nil {
-		return err
+		return false, err
 	}
-	return remove(ctx, aside)
+	return true, remove(ctx, aside)
 }
 
 // remains looks at what is in the old folder: its folders, unfinished work that nobody
@@ -1027,7 +1073,7 @@ func (m *move) remains(top string) (folders, rest []string, left bool) {
 		case err != nil:
 			left = true
 			return nil
-		case path != top && (m.spare(path) || m.kind == Components && packWork(d.Name()) && filepath.Dir(path) == top):
+		case path != top && (m.spare(path) || m.kind == Components && ourWork(top, path)):
 			rest = append(rest, path)
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -1117,9 +1163,44 @@ func (m *move) spare(path string) bool {
 	})
 }
 
+// stripReplaced removes our files from packs that were being replaced when somebody ended
+// it. Those of others get a folder that can be seen.
+func stripReplaced(ctx context.Context, top string) error {
+	entries, err := os.ReadDir(top)
+	if err != nil {
+		return nil // Its disk is gone. That is looked at next.
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !replacing(e.Name()) {
+			continue
+		}
+		copies, _ := os.ReadDir(filepath.Join(top, e.Name()))
+		for _, c := range copies {
+			folder := filepath.Join(top, e.Name(), c.Name())
+			if _, err := packFiles(folder); err != nil || c.Name() == "pack" {
+				continue
+			}
+			if err := strip(ctx, folder); err != nil {
+				return err
+			}
+			if kept := strings.TrimPrefix(e.Name(), ".staging-") + "-kept"; exists(folder) {
+				if err := rename(ctx, folder, osfs.FreeName(filepath.Join(top, kept), "")); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // forget stops reading the old folder once nothing is left in it.
 func (m *move) forget(ctx context.Context) error {
 	top := real(m.from.Path)
+	if m.kind == Components {
+		if err := stripReplaced(ctx, top); err != nil {
+			return err
+		}
+	}
 	_, rest, _ := m.remains(top)
 	if !m.from.online() {
 		return offline(m.from.Path) // It looks empty because its disk is gone.
@@ -1198,7 +1279,8 @@ func alike(a, b os.FileInfo) bool {
 type care int
 
 const (
-	quick      care = iota // by size and time, by content where the time differs
+	named      care = iota // by name only
+	quick                  // by size and time, by content where the time differs
 	full                   // by content
 	begun                  // by content, as far as the copy goes
 	begunQuick             // by size, after begun
@@ -1232,6 +1314,8 @@ func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (
 			return nil
 		case !d.Type().IsRegular():
 			return differs
+		case how == named:
+			return nil
 		}
 		mine, err := d.Info()
 		if err != nil {
@@ -1244,7 +1328,7 @@ func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (
 		if how == begunQuick || how == quick && alike(mine, info) {
 			return nil
 		}
-		ok, err := startsWith(ctx, other, path, m)
+		ok, err := fetch.StartsWith(ctx, other, path, m)
 		if err == nil && !ok {
 			err = differs
 		}
@@ -1254,42 +1338,6 @@ func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// startsWith compares up to the end of part, or to the first difference.
-func startsWith(ctx context.Context, whole, part string, m *fetch.Meter) (bool, error) {
-	a, err := os.Open(whole)
-	if err != nil {
-		return false, err
-	}
-	defer a.Close()
-	b, err := os.Open(part)
-	if err != nil {
-		return false, err
-	}
-	defer b.Close()
-	x, y := make([]byte, 1<<20), make([]byte, 1<<20)
-	for {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		n, end := io.ReadFull(b, y)
-		if end != nil && end != io.EOF && end != io.ErrUnexpectedEOF {
-			return false, end
-		}
-		if _, err := io.ReadFull(a, x[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
-			return false, nil
-		} else if err != nil {
-			return false, err
-		}
-		if !bytes.Equal(x[:n], y[:n]) {
-			return false, nil
-		}
-		m.Add(int64(n))
-		if end != nil {
-			return true, nil
-		}
-	}
 }
 
 func sameContent(ctx context.Context, a, b string) (bool, error) {

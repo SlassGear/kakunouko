@@ -214,7 +214,7 @@ func (i *install) fromBundle(ctx context.Context, c lock.Component, folder strin
 	if err != nil {
 		return err
 	}
-	v.tidy(c)
+	v.tidy(ctx, c)
 	if st := v.status(c).State; st == Ready || st == Unverified {
 		return nil // Another tool was faster.
 	}
@@ -280,7 +280,9 @@ func copyPinned(ctx context.Context, from, to string, f lock.File, m *fetch.Mete
 	defer in.Close()
 	// Not .part: an unfinished download there is still good.
 	working := to + ".copying"
-	out, err := os.Create(working)
+	dropPart(ctx, from, working) // Of a copy that was killed.
+	working = osfs.FreeName(working, "")
+	out, err := os.OpenFile(working, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -298,8 +300,19 @@ func copyPinned(ctx context.Context, from, to string, f lock.File, m *fetch.Mete
 	if err := osfs.WhenAllowed(ctx, filepath.Dir(to), func() error { return os.Rename(working, to) }); err != nil {
 		return err
 	}
-	os.Remove(fetch.PartOf(to))
+	dropPart(ctx, to, fetch.PartOf(to))
 	return nil
+}
+
+// dropPart removes the beginning of a file that is whole elsewhere. Anything else under
+// that name is not from us.
+func dropPart(ctx context.Context, whole, part string) {
+	if info, err := os.Lstat(part); err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	if ok, err := fetch.StartsWith(ctx, whole, part, nil); ok && err == nil {
+		os.Remove(part)
+	}
 }
 
 type CreateOptions struct {
@@ -339,42 +352,94 @@ func (s *Store) CreateBundle(ctx context.Context, folder string, o CreateOptions
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
-	type file struct {
-		Component string `json:"component"`
-		Path      string `json:"path"`
-		Size      int64  `json:"size"`
-		SHA256    string `json:"sha256"`
+	name := fmt.Sprintf("%s-offline-%s-%s.json", s.app.App, o.Version, o.Platform)
+	if o.Version == "" {
+		name = fmt.Sprintf("%s-offline-%s.json", s.app.App, o.Platform)
 	}
-	var files []file
-	var sums strings.Builder
+	out := bundleList{Schema: "slassgear.bundle", SchemaVersion: 1, App: s.app.App, Version: o.Version, Platform: o.Platform}
+	for _, c := range list {
+		for _, f := range c.Files {
+			rel, err := filepath.Rel(folder, bundlePath(folder, c, f))
+			if err != nil {
+				return "", err
+			}
+			out.Files = append(out.Files, bundleFile{c.ID, filepath.ToSlash(rel), f.Size, f.SHA256})
+		}
+	}
+	path, sums := filepath.Join(folder, name), filepath.Join(folder, sumsName)
+	if err := out.apart(path, sums); err != nil { // Before a long download.
+		return "", err
+	}
 	job := &install{s, InstallOptions{Progress: o.Progress}, 0, len(list)}
 	for _, c := range list {
 		job.step++
 		m := job.meter(c, c.Size())
 		for _, f := range c.Files {
-			path := bundlePath(folder, c, f)
-			if err := job.gather(ctx, c, f, path, m); err != nil {
+			if err := job.gather(ctx, c, f, bundlePath(folder, c, f), m); err != nil {
 				return "", osfs.WriteError(folder, err)
 			}
-			rel, err := filepath.Rel(folder, path)
-			if err != nil {
-				return "", err
-			}
-			rel = filepath.ToSlash(rel)
-			files = append(files, file{c.ID, rel, f.Size, f.SHA256})
-			fmt.Fprintf(&sums, "%s  %s\n", f.SHA256, rel)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(folder, "SHA256SUMS.txt"), []byte(sums.String()), 0o644); err != nil {
+	if err := out.apart(path, sums); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-offline-%s-%s.json", s.app.App, o.Version, o.Platform)
-	if o.Version == "" {
-		name = fmt.Sprintf("%s-offline-%s.json", s.app.App, o.Platform)
+	if err := os.WriteFile(sums, []byte(out.sums()), 0o644); err != nil {
+		return "", err
 	}
-	path := filepath.Join(folder, name)
-	return path, osfs.WriteJSON(ctx, path, map[string]any{"schema": "slassgear.bundle", "schema_version": 1,
-		"app": s.app.App, "version": o.Version, "platform": o.Platform, "files": files})
+	return path, osfs.WriteJSON(ctx, path, out)
+}
+
+const sumsName = "SHA256SUMS.txt"
+
+type bundleFile struct {
+	Component string `json:"component"`
+	Path      string `json:"path"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+}
+
+type bundleList struct {
+	Schema        string       `json:"schema"`
+	SchemaVersion int          `json:"schema_version"`
+	App           string       `json:"app"`
+	Version       string       `json:"version"`
+	Platform      string       `json:"platform"`
+	Files         []bundleFile `json:"files"`
+}
+
+func (b bundleList) sums() string {
+	var out strings.Builder
+	for _, f := range b.Files {
+		fmt.Fprintf(&out, "%s  %s\n", f.SHA256, f.Path)
+	}
+	return out.String()
+}
+
+func readBundleList(path string) (b bundleList, ok bool) {
+	data, err := os.ReadFile(path)
+	return b, err == nil && json.Unmarshal(data, &b) == nil && b.Schema == "slassgear.bundle"
+}
+
+// apart refuses to overwrite a list or sums that are not those of a bundle.
+func (b bundleList) apart(list, sums string) error {
+	if _, ok := readBundleList(list); !ok && exists(list) {
+		return conflict(list)
+	}
+	now, err := os.ReadFile(sums)
+	if errors.Is(err, fs.ErrNotExist) && !exists(sums) || err == nil && strings.HasPrefix(b.sums(), string(now)) {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Dir(sums))
+	if err != nil || !slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		if filepath.Ext(e.Name()) != ".json" {
+			return false
+		}
+		old, ok := readBundleList(filepath.Join(filepath.Dir(sums), e.Name()))
+		return ok && old.sums() == string(now)
+	}) {
+		return conflict(sums)
+	}
+	return nil
 }
 
 func (i *install) gather(ctx context.Context, c lock.Component, f lock.File, path string, m *fetch.Meter) error {
@@ -447,18 +512,19 @@ func (s *Store) usage(locks []string) ([]Usage, error) {
 			return nil, err
 		}
 		for _, e := range entries {
-			var receipt struct{ ID string }
+			var receipt struct{ ID, Digest string }
 			folder := filepath.Join(p.Path, e.Name())
 			data, err := os.ReadFile(filepath.Join(folder, receiptName))
 			if err != nil || json.Unmarshal(data, &receipt) != nil {
 				continue
 			}
 			u := Usage{Path: folder, Kind: lock.Pack, Component: receipt.ID, need: e.Name()}
-			files, _ := packFiles(folder)
+			files, err := packFiles(folder)
 			for _, f := range files {
 				u.Size += f.Size
 			}
-			add(u, true)
+			// A copy that somebody made has another name.
+			add(u, err == nil && len(receipt.Digest) >= 16 && e.Name() == receipt.ID+"-"+receipt.Digest[:16])
 		}
 	}
 	for path, k := range v.verified {
@@ -561,7 +627,8 @@ func awayDisk(program string) bool {
 }
 
 // Clean removes the named things, which Usage must report as removable, and returns the
-// bytes they took. locks are as for Usage.
+// bytes they took. What others put into the folder of a pack stays there. locks are as
+// for Usage.
 func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.Progress), locks ...string) (int64, error) {
 	layout, err := s.arrange(ctx, func() { fetch.NewMeter(progress, fetch.Progress{}).Stage("waiting", "") })
 	if err != nil {
@@ -579,7 +646,11 @@ func (s *Store) Clean(ctx context.Context, paths []string, progress func(fetch.P
 			if n < 0 || !all[n].Removable {
 				return fault.New("clean.needed", map[string]any{"path": path}, "%s is still needed or was not installed by SlassGear tools", path)
 			}
-			if err := remove(ctx, all[n].Path); err != nil {
+			take := remove
+			if all[n].Kind == lock.Pack {
+				take = strip
+			}
+			if err := take(ctx, all[n].Path); err != nil {
 				return err
 			}
 			freed += all[n].Size

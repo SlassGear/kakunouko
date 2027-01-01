@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -118,6 +119,19 @@ func Existing(path string) string {
 			return path
 		}
 		path = filepath.Dir(path)
+	}
+}
+
+// FreeName returns base+ext, with a number in between when that is taken.
+func FreeName(base, ext string) string {
+	for n := 1; ; n++ {
+		path := base + ext
+		if n > 1 {
+			path = fmt.Sprintf("%s-%d%s", base, n, ext)
+		}
+		if _, err := os.Lstat(path); err != nil {
+			return path
+		}
 	}
 }
 

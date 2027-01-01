@@ -2,6 +2,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,6 +34,12 @@ type Fetcher struct {
 	SlowWindow time.Duration
 	// Idle ends a connection that sends nothing for this long.
 	Idle time.Duration
+	// Clear makes way for a file that is there in full, or is nil.
+	Clear func() error
+
+	// unnamed: the content is not known, so nothing is continued. Then the partial file has
+	// a name that only we use, and can go at any time.
+	unnamed bool
 }
 
 func New(userAgent string) *Fetcher {
@@ -79,6 +86,59 @@ type failure struct {
 // PartOf is where an unfinished download of path is kept.
 func PartOf(path string) string { return path + ".part" }
 
+func (d *Fetcher) partOf(path string) string {
+	if d.unnamed {
+		return PartOf(path + ".slassgear")
+	}
+	return PartOf(path)
+}
+
+// part is a partial file. Every version continues the same one, so its name is a common
+// one, and what an earlier run left cannot be told from that of another program. So it is
+// continued, but only what this call wrote is deleted.
+type part struct {
+	path  string
+	size  int64 // that it had before
+	aside string
+	wrong bool
+}
+
+// drop makes way for a start from nothing.
+func (p *part) drop(wrong bool) error {
+	if p.size == 0 || p.aside != "" {
+		if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	aside := osfs.FreeName(p.path+"-kept", "")
+	if err := os.Rename(p.path, aside); err != nil {
+		return err
+	}
+	p.aside, p.wrong = aside, wrong
+	return os.Truncate(aside, p.size) // Without what we added.
+}
+
+// settle removes what drop kept if all of it is in the whole file after all. Without one,
+// it is the partial file again if it has more.
+func (p *part) settle(whole string) {
+	if p.aside == "" {
+		return
+	}
+	in := func(whole, part string) bool {
+		ok, err := StartsWith(context.Background(), whole, part, nil)
+		return ok && err == nil
+	}
+	if whole != "" {
+		if in(whole, p.aside) {
+			os.Remove(p.aside)
+		}
+	} else if sizeOf(p.path) == 0 || !p.wrong && in(p.aside, p.path) {
+		os.Remove(p.path)
+		os.Rename(p.aside, p.path)
+	}
+}
+
 // File downloads f to path, which must not exist. A later call, even by another
 // process, continues the partial file. Sources share it, because they serve the same
 // pinned bytes. The caller holds the lock for path.
@@ -86,20 +146,31 @@ func (d *Fetcher) File(ctx context.Context, urls []string, path string, f lock.F
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(PartOf(path)); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", PartOf(path))
+	p := &part{path: d.partOf(path)}
+	if info, err := os.Lstat(p.path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p.path)
+		}
+		p.size = info.Size()
 	}
-	return d.file(ctx, urls, path, f, m, len(urls) > 1)
+	err := d.file(ctx, urls, path, p, f, m, len(urls) > 1)
+	if err != nil {
+		path = ""
+	}
+	p.settle(path)
+	return err
 }
 
-func (d *Fetcher) file(ctx context.Context, urls []string, path string, f lock.File, m *Meter, leaveSlow bool) error {
-	part, start := PartOf(path), m.Done()
+func (d *Fetcher) file(ctx context.Context, urls []string, path string, p *part, f lock.File, m *Meter, leaveSlow bool) error {
+	start := m.Done()
 	var failures, slow []failure
 	for _, u := range urls {
 		for try := 0; ; try++ {
-			before := sizeOf(part)
+			before := sizeOf(p.path)
 			if before > f.Size {
-				os.Remove(part)
+				if err := p.drop(true); err != nil {
+					return err
+				}
 				before = 0
 			}
 			m.rewind(start, before)
@@ -119,11 +190,11 @@ func (d *Fetcher) file(ctx context.Context, urls []string, path string, f lock.F
 				slow = append(slow, failure{u, err, lazy.rate})
 				break
 			}
-			again := sizeOf(part) > before
+			again := sizeOf(p.path) > before
 			if errors.Is(err, errWrongContent) {
 				// Resuming could never succeed. The wrong bytes may be older than this
 				// source, so it gets a clean try.
-				if err := os.Remove(part); err != nil && !errors.Is(err, os.ErrNotExist) {
+				if err := p.drop(true); err != nil {
 					return err
 				}
 				again = before > 0
@@ -142,7 +213,7 @@ func (d *Fetcher) file(ctx context.Context, urls []string, path string, f lock.F
 			urls = append(urls, s.url)
 		}
 		m.rewind(start, 0)
-		return d.file(ctx, urls, path, f, m, false)
+		return d.file(ctx, urls, path, p, f, m, false)
 	}
 	var fresh []string
 	for _, x := range failures {
@@ -152,20 +223,17 @@ func (d *Fetcher) file(ctx context.Context, urls []string, path string, f lock.F
 	}
 	if len(fresh) > 0 {
 		// Nobody could continue what is here, so it starts again.
-		if err := os.Remove(part); err != nil {
-			return err
-		}
 		m.rewind(start, 0)
-		return d.fromStart(ctx, fresh, path, f, m)
+		return d.fromStart(ctx, fresh, path, p, f, m)
 	}
 	return allFailed(f, failures)
 }
 
-func (d *Fetcher) fromStart(ctx context.Context, urls []string, path string, f lock.File, m *Meter) error {
+func (d *Fetcher) fromStart(ctx context.Context, urls []string, path string, p *part, f lock.File, m *Meter) error {
 	var failures []failure
 	start := m.Done()
 	for _, u := range urls {
-		if err := os.Remove(PartOf(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := p.drop(false); err != nil {
 			return err
 		}
 		m.rewind(start, 0)
@@ -191,7 +259,7 @@ func allFailed(f lock.File, failures []failure) error {
 }
 
 func (d *Fetcher) once(ctx context.Context, u, path string, f lock.File, m *Meter, leaveSlow bool) error {
-	part := PartOf(path)
+	part := d.partOf(path)
 	offset := sizeOf(part)
 	m.stage("download", f.Name, host(u))
 	m.Add(offset)
@@ -206,6 +274,11 @@ func (d *Fetcher) once(ctx context.Context, u, path string, f lock.File, m *Mete
 		return err
 	case err != nil:
 		return local{err}
+	}
+	if d.Clear != nil {
+		if err := d.Clear(); err != nil {
+			return local{err}
+		}
 	}
 	if _, err := os.Lstat(path); err == nil {
 		return local{fmt.Errorf("%s appeared during the download", path)}
@@ -288,6 +361,42 @@ func (d *Fetcher) receive(ctx context.Context, u, part string, offset int64, f l
 		}
 	}
 	return nil
+}
+
+// StartsWith compares up to the end of part, or to the first difference. m may be nil.
+func StartsWith(ctx context.Context, whole, part string, m *Meter) (bool, error) {
+	a, err := os.Open(whole)
+	if err != nil {
+		return false, err
+	}
+	defer a.Close()
+	b, err := os.Open(part)
+	if err != nil {
+		return false, err
+	}
+	defer b.Close()
+	x, y := make([]byte, 1<<20), make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		n, end := io.ReadFull(b, y)
+		if end != nil && end != io.EOF && end != io.ErrUnexpectedEOF {
+			return false, end
+		}
+		if _, err := io.ReadFull(a, x[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(x[:n], y[:n]) {
+			return false, nil
+		}
+		m.Add(int64(n))
+		if end != nil {
+			return true, nil
+		}
+	}
 }
 
 // Verify hashes path and compares it with f. m may be nil. Only the size counts when no
