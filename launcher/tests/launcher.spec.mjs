@@ -191,7 +191,7 @@ test('nothing is repaired below a tool that is open', async () => {
 });
 
 /** Puts two versions of an installer on the server, and a record that names them at these folders of it. */
-function release(app, folders = [''], old) {
+function release(app, folders = [''], old, [fresh, before] = ['1.1.0', '1.0.0']) {
   const windows = process.platform === 'win32', target = windows ? 'windows-x64-nsis' : 'linux-x64-appimage';
   const files = version => {
     const name = `Tool-${version}${windows ? '.exe' : '.AppImage'}`;
@@ -200,8 +200,8 @@ function release(app, folders = [''], old) {
     all[target].urls = folders.map(folder => it.site + folder + name);
     return all;
   };
-  writeFileSync(it.at('site', `${app}.json`), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version: old ?? '1.1.0',
-    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files('1.1.0'), notices: [], ...(!old && { previous: { version: '1.0.0', files: files('1.0.0') } }) }));
+  writeFileSync(it.at('site', `${app}.json`), JSON.stringify({ schema: 'slassgear.release', schema_version: 1, app, channel: 'site', version: old ?? fresh,
+    published_at: '2026-01-01T00:00:00Z', notes: { 'zh-CN': '更快', en: 'Faster' }, files: files(fresh), notices: [], ...(!old && { previous: { version: before, files: files(before) } }) }));
   return [`${it.site}${app}.json`];
 }
 
@@ -352,8 +352,9 @@ test('a new place is for the next tool, not for the one that is on its way', asy
 
 test('an update that would delete what the user put next to the tool does not start', async () => {
   test.skip(process.platform !== 'win32', 'Elsewhere only one file is replaced');
-  it.setReleases({ 'rift-frame': release('rift-frame') });
-  const rift = it.addTool('rift-frame', both), songs = path.join(rift.folder, 'my songs');
+  const versions = ['0.15.0', '0.14.0']; // Both empty the folder.
+  it.setReleases({ 'rift-frame': release('rift-frame', [''], undefined, versions) });
+  const rift = it.addTool('rift-frame', both, { version: versions[1] }), songs = path.join(rift.folder, 'my songs');
   mkdirSync(songs);
   run = await it.start();
   await button('管理', row('Rift Frame')).click();
@@ -368,7 +369,21 @@ test('an update that would delete what the user put next to the tool does not st
   await button('重启并安装').click();
   await expect(run.page.getByRole('main')).toContainText('更新会清空程序文件夹');
   expect(existsSync(songs)).toBe(true);
-  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-1.0.0')))).toBe(true);
+  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-0.14.0')))).toBe(true);
+});
+
+test('what the user put next to the tool does not stop an update to a version that keeps it', async () => {
+  test.skip(process.platform !== 'win32', 'Elsewhere only one file is replaced');
+  it.setReleases({ 'rift-frame': release('rift-frame') });
+  const rift = it.addTool('rift-frame', both), song = path.join(rift.folder, 'my songs/one.mp3');
+  mkdirSync(path.dirname(song));
+  writeFileSync(song, 'la');
+  run = await it.start();
+  await button('管理', row('Rift Frame')).click();
+  await run.page.getByRole('button', { name: /^下载更新/ }).click();
+  await button('重启并安装').click();
+  await expect.poll(rift.log).toContain('1.1.0 ');
+  expect(readFileSync(song, 'utf8')).toBe('la');
 });
 
 test('a tool is not installed into the folder of another one', async () => {

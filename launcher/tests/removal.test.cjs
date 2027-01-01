@@ -79,6 +79,7 @@ test('with the list of the published versions, what is deep in the folders of th
   for (const other of ['0.4.2', '0.1.9']) assert.equal(shippedOf('tape-deck', other), undefined);
   assert.equal(shippedOf('unknown', '0.4.1'), undefined);
   assert.deepEqual(['0.4.1', '0.4.2', '0.10.0', undefined].map(version => keepsFrom('tape-deck', version)), [false, true, true, false]);
+  for (const odd of ['x', 'v0.4.2', '0.5', '0.4.1+b', '']) assert.equal(keepsFrom('tape-deck', odd), false, odd);
   assert.equal(keepsFrom('unknown', '9.0.0'), false);
   const inside = shipped.find(file => file.startsWith('resources/studio/') && file.split('/').length > 3), program = write('Deck', 'Tape Deck.exe');
   write('Deck', ...inside.split('/'));

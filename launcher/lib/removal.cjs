@@ -35,7 +35,7 @@ function emptying(app, file = path.join(__dirname, '../shipped', `${app}.txt`)) 
 /** Whether the installer of `version` keeps what the user put into the folder, also when it replaces one that would not. */
 function keepsFrom(app, version) {
   const { until } = emptying(app);
-  return Boolean(until && version && !reaches(until, version));
+  return Boolean(until && /^\d+\.\d+\.\d+(-|$)/.test(version) && !reaches(until, version));
 }
 
 /** The files of the published versions of `app` that empty their folder, if `version` is one of them. */
