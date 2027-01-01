@@ -259,7 +259,8 @@
       Quit
     FunctionEnd
 
-    Function un.removeOwnFiles
+    ; Ends the uninstaller unless it can delete all of ours. Call it in customUnInstall before that changes anything.
+    Function un.lookAtOwnFiles
       SetOutPath $TEMP ; Nobody can delete the folder that a process works in.
       ${ifNot} ${FileExists} "$INSTDIR\${OWN_LIST}"
         !insertmacro keepFilesSay "没有删除任何文件：找不到 $INSTDIR\${OWN_LIST}，分不清哪些文件属于 ${PRODUCT_NAME}。请重新安装一次，再卸载。" "Nothing was deleted: without $INSTDIR\${OWN_LIST} nobody can tell which files belong to ${PRODUCT_NAME}. Install it again, then uninstall it." $R4
@@ -285,6 +286,10 @@
         ${endIf}
         Sleep 500
       ${loop}
+    FunctionEnd
+
+    Function un.removeOwnFiles
+      Call un.lookAtOwnFiles
       StrCpy $R2 "delete"
       Call un.eachOwnFile
       Delete "$INSTDIR\uninstallerIcon.ico"
