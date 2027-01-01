@@ -230,7 +230,12 @@
       IntOp $keepAt $keepAt + 1
     ${endIf}
   ${loop}
-  DeleteRegKey /ifempty ${ROOT} "${KEPT_KEY}"
+  ClearErrors
+  EnumRegValue $R9 ${ROOT} "${KEPT_KEY}" 0
+  ${if} $R9 == ""
+    DeleteRegKey ${ROOT} "${KEPT_KEY}" ; /ifempty would not look at the values.
+  ${endIf}
+  ClearErrors
 !macroend
 
 ; An update from within the tool is silent, but somebody is there who can close what is in the way.
