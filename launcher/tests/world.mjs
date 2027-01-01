@@ -19,7 +19,7 @@ export function build(folder) {
   const go = (out, from, flags = []) => execFileSync('go', ['build', '-trimpath', ...flags, '-o', path.join(folder, out + exe), from], { cwd: root, stdio: 'inherit' });
   go('kakunouko', './cmd/kakunouko');
   go('kakunouko-release', './cmd/kakunouko-release');
-  for (const version of ['0.14.0', '0.15.0', '1.0.0', '1.1.0']) go(`tool-${version}`, './launcher/tests/faketool', ['-ldflags', `-X main.version=${version}`]);
+  for (const version of ['0.13.0', '0.15.0', '1.0.0', '1.1.0']) go(`tool-${version}`, './launcher/tests/faketool', ['-ldflags', `-X main.version=${version}`]);
 }
 
 export async function world() {

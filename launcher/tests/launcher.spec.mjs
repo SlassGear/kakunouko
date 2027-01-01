@@ -352,7 +352,7 @@ test('a new place is for the next tool, not for the one that is on its way', asy
 
 test('an update that would delete what the user put next to the tool does not start', async () => {
   test.skip(process.platform !== 'win32', 'Elsewhere only one file is replaced');
-  const versions = ['0.15.0', '0.14.0']; // Both empty the folder.
+  const versions = ['0.15.0', '0.13.0']; // Both empty the folder. For later ones the list of what they really brought counts.
   it.setReleases({ 'rift-frame': release('rift-frame', [''], undefined, versions) });
   const rift = it.addTool('rift-frame', both, { version: versions[1] }), songs = path.join(rift.folder, 'my songs');
   mkdirSync(songs);
@@ -369,7 +369,7 @@ test('an update that would delete what the user put next to the tool does not st
   await button('重启并安装').click();
   await expect(run.page.getByRole('main')).toContainText('更新会清空程序文件夹');
   expect(existsSync(songs)).toBe(true);
-  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-0.14.0')))).toBe(true);
+  expect(readFileSync(rift.program).equals(readFileSync(bin('tool-0.13.0')))).toBe(true);
 });
 
 test('what the user put next to the tool does not stop an update to a version that keeps it', async () => {
