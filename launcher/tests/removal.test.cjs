@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('../lib/removal.cjs');
-const { Installs, valueIn } = require('../lib/installs.cjs');
+const { keepsFrom, shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('../lib/removal.cjs');
+const { Installs, mustBeFree, valueIn } = require('../lib/installs.cjs');
 
 const windows = process.platform === 'win32';
 function world(t) {
@@ -67,7 +67,44 @@ test('what is not from the package of the tool is seen, whatever it is', t => {
   write('Deck', 'locales', 'zh-CN.pak');
   assert.deepEqual(foreignIn(program), []);
   const theirs = [write('Deck', 'Rift Frame', 'Rift Frame.exe'), write('Deck', 'x.safetensors'), write('Deck', 'tape-deck', 'song.wav'), write('Deck', 'notes.txt'), write('Deck', 'version', 'x'), write('Deck', 'voices.pak', 'x')].map(file => at('Deck', path.relative(at('Deck'), file).split(path.sep)[0]));
-  assert.deepEqual(foreignIn(program).sort(), theirs.sort());
+  const deeper = [write('Deck', 'resources', 'models', 'm.bin'), write('Deck', 'locales', 'song.mp3')];
+  assert.deepEqual(foreignIn(program).sort(), [...theirs, path.dirname(deeper[0]), deeper[1]].sort());
+  write('Deck', 'resources', 'installed-files.txt'); // Its uninstaller deletes nothing else.
+  assert.deepEqual(foreignIn(program), []);
+});
+
+test('with the list of the published versions, what is deep in the folders of the package is seen too', t => {
+  const { at, write } = world(t), shipped = shippedOf('tape-deck', '0.4.1');
+  assert.ok(shipped.length > 700);
+  for (const other of ['0.4.2', '0.1.9']) assert.equal(shippedOf('tape-deck', other), undefined);
+  assert.equal(shippedOf('unknown', '0.4.1'), undefined);
+  assert.deepEqual(['0.4.1', '0.4.2', '0.10.0', undefined].map(version => keepsFrom('tape-deck', version)), [false, true, true, false]);
+  for (const odd of ['x', 'v0.4.2', '0.5', '0.4.1+b', '']) assert.equal(keepsFrom('tape-deck', odd), false, odd);
+  assert.equal(keepsFrom('unknown', '9.0.0'), false);
+  const inside = shipped.find(file => file.startsWith('resources/studio/') && file.split('/').length > 3), program = write('Deck', 'Tape Deck.exe');
+  write('Deck', ...inside.split('/'));
+  for (const name of ['Uninstall Tape Deck.exe', 'resources/elevate.exe', 'resources/app-update.yml']) write('Deck', ...name.split('/'));
+  assert.deepEqual(foreignIn(program, { shipped }), []);
+  const theirs = write('Deck', ...path.posix.dirname(inside).split('/'), 'my.safetensors');
+  assert.deepEqual(foreignIn(program), []);
+  assert.deepEqual(foreignIn(program, { shipped }), [theirs]);
+});
+
+test('a tool can go back into the folder that its uninstaller left to the user', t => {
+  const { at, write } = world(t), installs = new Installs(at('installed.json'), at('shared'));
+  write('Deck', 'songs', 'a.mp3');
+  assert.equal(installs.leftBy('tape-deck'), '');
+  installs.forget('tape-deck', at('Deck'));
+  assert.equal(installs.leftBy('tape-deck'), at('Deck'));
+  if (windows) {
+    const program = at('Deck/Tape Deck.exe');
+    assert.throws(() => mustBeFree(program), { key: 'install.taken' });
+    mustBeFree(program, installs.leftBy('tape-deck'));
+    write('Deck', 'Tape Deck.exe');
+    assert.throws(() => mustBeFree(program, installs.leftBy('tape-deck')), { key: 'install.taken' });
+  }
+  installs.forget('tape-deck');
+  assert.equal(installs.leftBy('tape-deck'), '');
 });
 
 test('files that could not be deleted are told, and an empty folder goes', t => {

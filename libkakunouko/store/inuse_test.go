@@ -95,13 +95,16 @@ func TestLeftoversOfAKilledRepair(t *testing.T) {
 	pack, _ := w.ready(s)
 	working := filepath.Join(filepath.Dir(pack), ".staging-"+filepath.Base(pack))
 	aside := filepath.Join(working, "old")
+	meter := fetch.NewMeter(nil, fetch.Progress{})
 
 	// Killed after the new one was in place.
-	check(t, os.MkdirAll(aside, 0o755))
-	check(t, os.WriteFile(filepath.Join(aside, "large"), weights, 0o644))
+	check(t, os.MkdirAll(filepath.Join(working, "pack", "half"), 0o755))
+	check(t, copyTree(ctx, pack, aside, meter))
+	put(t, filepath.Join(aside, "output", "song"), "mine")
 	w.install(s, InstallOptions{})
-	if _, err := os.Stat(working); err == nil {
-		t.Error("the old copy stays for ever")
+	holds(t, filepath.Join(pack, "output", "song"), "mine")
+	if exists(working) {
+		t.Errorf("the old copy stays for ever: %v", tree(t, working))
 	}
 
 	// Killed between the two steps. The old copy went aside because it is damaged, even
@@ -113,11 +116,11 @@ func TestLeftoversOfAKilledRepair(t *testing.T) {
 		t.Errorf("state = %v", got[0])
 	}
 	w.install(s, InstallOptions{}) // Compares the content.
-	if got, _ := os.ReadFile(file); string(got) != "data" {
-		t.Errorf("the damaged copy is back: %q", got)
-	}
-	if _, err := os.Stat(working); err == nil {
-		t.Error("the working folder stays")
+	holds(t, file, "data")
+	holds(t, filepath.Join(pack, "output", "song"), "mine")
+	holds(t, filepath.Join(pack+"-kept", "lib", "data.txt"), "atad") // Somebody may have changed it.
+	if exists(working) {
+		t.Errorf("the working folder stays: %v", tree(t, working))
 	}
 }
 

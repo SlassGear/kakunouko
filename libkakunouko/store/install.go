@@ -29,7 +29,8 @@ const (
 type InstallOptions struct {
 	// Repair hashes everything and fetches again what is damaged.
 	Repair bool
-	// Replace also overwrites damaged models that the user put there or changed.
+	// Replace also takes the place of damaged models that the user put there or changed.
+	// Those get another name.
 	Replace  bool
 	Progress func(fetch.Progress)
 }
@@ -79,7 +80,7 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 	if err != nil {
 		return err
 	}
-	v.tidy(c)
+	v.tidy(ctx, c)
 	st := v.status(c)
 	if st.State == Offline {
 		return offline(v.away(c))
@@ -91,18 +92,24 @@ func (i *install) component(ctx context.Context, c lock.Component) error {
 }
 
 // tidy deletes what a run left that was killed while it replaced a pack, once the pack is
-// ready. The caller holds the lock of the component. What cannot be deleted now is left
-// for the next run.
-func (v *view) tidy(c lock.Component) {
+// ready, and gives others their files back. The caller holds the lock of the component.
+// What cannot be deleted now is left for the next run.
+func (v *view) tidy(ctx context.Context, c lock.Component) {
 	if c.Kind != lock.Pack {
 		return
 	}
-	if state, _ := v.pack(c); state != Ready {
+	state, folder := v.pack(c)
+	if state != Ready {
 		return
 	}
+	files, err := packFiles(folder)
 	for _, p := range v.places[Components] {
-		if p.online() {
-			os.RemoveAll(stagingOf(p.Path, c))
+		if working := stagingOf(p.Path, c); p.online() && exists(working) {
+			os.RemoveAll(filepath.Join(working, "pack"))
+			if err == nil {
+				giveBack(ctx, working, filepath.Join(p.Path, c.Folder()), files, true)
+			}
+			os.Remove(working) // Only if it is empty.
 		}
 	}
 }
@@ -118,27 +125,26 @@ func (i *install) model(ctx context.Context, c lock.Component, st Status, v *vie
 		m.Stage("verify", filepath.Base(st.Path))
 		err := fetch.Verify(ctx, st.Path, f, m)
 		if err == nil {
-			return i.record(ctx, st.Path, f.SHA256, v.verified[st.Path].Installed)
+			return i.record(ctx, st.Path, f.SHA256, v.installed(st.Path))
 		}
 		if !fetch.WrongContent(err) {
 			return err
 		}
 		st.State = Damaged
 	}
+	agreed := func(path string) error {
+		ours := v.installed(path)
+		if i.Replace || i.Repair && ours {
+			return nil
+		}
+		return fault.New("file.wrong", map[string]any{"path": path, "component": c.ID, "installed": ours},
+			"%s is not the pinned version of %s", path, c.ID)
+	}
 	switch st.State {
 	case Ready:
 		return nil
 	case Damaged:
-		// Ours only as long as size and time are those that we left. Otherwise somebody
-		// wrote it since, perhaps on purpose, and has to agree.
-		known := v.verified[st.Path]
-		info, err := os.Stat(st.Path)
-		ours := err == nil && known.Installed && known.matches(info)
-		if !i.Replace && !(i.Repair && ours) {
-			return fault.New("file.wrong", map[string]any{"path": st.Path, "component": c.ID, "installed": ours},
-				"%s is not the pinned version of %s", st.Path, c.ID)
-		}
-		if err := osfs.WhenAllowed(ctx, filepath.Dir(st.Path), func() error { return os.Remove(st.Path) }); err != nil {
+		if err := agreed(st.Path); err != nil {
 			return err
 		}
 	}
@@ -150,10 +156,42 @@ func (i *install) model(ctx context.Context, c lock.Component, st Status, v *vie
 		return fault.New("location.fileTooLarge", map[string]any{"folder": folder, "limit": limit}, "%s cannot hold %s", folder, f.Name)
 	}
 	path := downloadPath(folder, c, f)
-	if err := i.fetcher.File(ctx, i.urls(c, f, v.mirrors), path, f, i.meter(c, f.Size)); err != nil {
+	if exists(path) { // The damaged one may be another, in a folder that is only read.
+		if err := agreed(path); err != nil {
+			return err
+		}
+	}
+	fetcher := *i.fetcher
+	fetcher.Clear = func() error {
+		if !exists(path) {
+			return nil
+		}
+		if v.installed(path) {
+			return osfs.WhenAllowed(ctx, filepath.Dir(path), func() error { return os.Remove(path) })
+		}
+		if err := agreed(path); err != nil {
+			return err
+		}
+		ext := filepath.Ext(path)
+		return rename(ctx, path, osfs.FreeName(strings.TrimSuffix(path, ext)+"-replaced", ext))
+	}
+	if err := fetcher.File(ctx, i.urls(c, f, v.mirrors), path, f, i.meter(c, f.Size)); err != nil {
 		return err
 	}
+	if st.State == Damaged && st.Chosen { // The file stays, wherever it is, but is not used any more.
+		if err := i.ChooseFile(ctx, c.ID, ""); err != nil {
+			return err
+		}
+	}
 	return i.record(ctx, path, f.SHA256, true)
+}
+
+// installed reports a model that we put there, as long as size and time are those that we left.
+// Otherwise somebody wrote it since, perhaps on purpose, and has to agree.
+func (v *view) installed(path string) bool {
+	known := v.verified[path]
+	info, err := os.Stat(path)
+	return err == nil && known.Installed && known.matches(info)
 }
 
 func (i *install) pack(ctx context.Context, c lock.Component, st Status, v *view) error {
@@ -231,12 +269,16 @@ func (s *Store) contentList(c lock.Component) string {
 // unpack puts a pack in its place, unless adopted turns out to hold all of it.
 func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, folder, adopted string) error {
 	working := stagingOf(folder, c)
-	// We hold the lock, so anything here is left from a run that ended early.
-	if err := remove(ctx, working); err != nil {
+	top := filepath.Join(working, "pack")
+	// We hold the lock, so this is left from a run that ended early. What else is here was
+	// in place before, with the files of others. It waits for the new one.
+	if err := remove(ctx, top); err != nil {
 		return err
 	}
-	defer remove(context.WithoutCancel(ctx), working)
-	top := filepath.Join(working, "pack")
+	defer func(top string) {
+		remove(context.WithoutCancel(ctx), top)
+		os.Remove(working) // Only if it is empty.
+	}(top)
 	if err := os.MkdirAll(top, 0o755); err != nil {
 		return err
 	}
@@ -281,12 +323,15 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 	}
 	target := filepath.Join(folder, c.Folder())
 	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
-		return osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) })
+		if err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(top, target) }); err != nil {
+			return err
+		}
+		return giveBack(context.WithoutCancel(ctx), working, target, files, true)
 	}
 	// Programs may run from the damaged one. It goes aside in one step and is deleted
-	// with the working folder, so that the others wait only for a moment.
-	return i.alone(ctx, useWait, i.Progress, func(ctx context.Context) error {
-		aside := filepath.Join(working, "old")
+	// later, so that the others wait only for a moment.
+	err = i.alone(ctx, useWait, i.Progress, func(ctx context.Context) error {
+		aside := osfs.FreeName(filepath.Join(working, "old"), "")
 		if err := osfs.WhenAllowed(ctx, folder, func() error { return os.Rename(target, aside) }); err != nil {
 			return err
 		}
@@ -294,8 +339,12 @@ func (i *install) unpack(ctx context.Context, c lock.Component, parts []string, 
 		if err != nil {
 			return errors.Join(err, os.Rename(aside, target))
 		}
-		return nil
+		return giveBack(ctx, working, target, files, false)
 	})
+	if err != nil {
+		return err
+	}
+	return giveBack(context.WithoutCancel(ctx), working, target, files, true)
 }
 
 // intact hashes every file of a pack. Files a program added are left out.

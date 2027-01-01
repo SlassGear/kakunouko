@@ -25,18 +25,22 @@ function reaches(version, since) {
 /** The program that installing `name` in `folder` makes. On Windows each tool has a folder of its own, which its uninstaller deletes. */
 const programIn = (folder, name) => (windows ? path.join(folder, name, `${name}.exe`) : path.join(folder, `${name.replaceAll(' ', '-')}.AppImage`));
 
-/** What is there is not from here, or it would be in the list. The uninstaller would delete it with the tool. */
-function mustBeFree(program) {
+/**
+ * What is there is not from here, or it would be in the list. The uninstaller might delete it with the tool.
+ * `left` is a folder where the uninstaller of this tool left what is the user's. Versions since then leave it too.
+ */
+function mustBeFree(program, left = '') {
   const folder = path.dirname(program);
+  if (windows && left && path.relative(left, folder) === '' && !fs.existsSync(program)) return;
   if (windows ? fs.existsSync(folder) && fs.readdirSync(folder).length > 0 : fs.existsSync(program)) {
     throw problem('install.taken', `${program} is taken`, { path: windows ? folder : program });
   }
 }
 
 /** Runs the checked installer, which does not start the tool, or puts the AppImage in its place with `put`. */
-async function setUp(program, file, sha512, put) {
+async function setUp(program, file, sha512, put, left) {
   const folder = path.dirname(program);
-  mustBeFree(program);
+  mustBeFree(program, left);
   try {
     fs.mkdirSync(folder, { recursive: true });
     fs.accessSync(folder, fs.constants.W_OK);
@@ -130,8 +134,21 @@ class Installs {
     this.#write(all => ({ ...all, [app]: { path: program, version, before: versionIn(this.shared, app), mark: markOf(program) } }));
   }
 
-  /** It was uninstalled. */
-  forget(app) {
+  /** The folder in which uninstalling `app` left things of the user, or ''. */
+  leftBy(app) {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(path.dirname(this.file), 'left.json'), 'utf8'))[app] ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** It was uninstalled. `left`: the folder that its uninstaller kept for the user. */
+  forget(app, left = '') {
+    const file = path.join(path.dirname(this.file), 'left.json');
+    let all = {};
+    try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* None yet. */ }
+    if (left || all[app]) fs.writeFileSync(file, JSON.stringify({ ...all, [app]: left || undefined }));
     delete this.registry[app];
     if (this.read()[app]) this.#write(({ [app]: _, ...rest }) => rest);
   }

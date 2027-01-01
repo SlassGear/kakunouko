@@ -118,7 +118,7 @@ func newMoved(t *testing.T, kind string) *moved {
 	check(t, s.Install(ctx, "chosen", InstallOptions{}))
 	if kind == Components {
 		m.from = filepath.Join(w.home, "root", "components")
-		put(t, filepath.Join(m.from, ".downloads", "0123", "x.part"), "cache")
+		put(t, filepath.Join(m.from, ".downloads", "0123456789abcdef", "x.part"), "cache")
 	} else {
 		put(t, filepath.Join(m.from, "loras", "a.bin"), "a")
 		check(t, os.Link(filepath.Join(m.from, "loras", "a.bin"), filepath.Join(m.from, "loras", "b.bin")))

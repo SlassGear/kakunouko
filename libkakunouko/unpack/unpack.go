@@ -36,6 +36,8 @@ type File struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Modified is the time it has on the disk, 0 in lists of older versions.
+	Modified int64 `json:"modified_ns,omitempty"`
 }
 
 type job struct {
@@ -219,7 +221,11 @@ func (j *job) file(name string, size int64, mode os.FileMode, modified time.Time
 			return err
 		}
 	}
-	j.files = append(j.files, File{rel, size, hex.EncodeToString(h.Sum(nil))})
+	info, err := os.Stat(full) // Some file systems keep only every second one.
+	if err != nil {
+		return err
+	}
+	j.files = append(j.files, File{rel, size, hex.EncodeToString(h.Sum(nil)), info.ModTime().UnixNano()})
 	return nil
 }
 

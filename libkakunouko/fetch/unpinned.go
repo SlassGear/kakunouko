@@ -57,12 +57,14 @@ func (d *Fetcher) Unpinned(ctx context.Context, urls []string, path string, want
 		return pin, d.File(ctx, same, path, pin, m(pin.Size))
 	}
 	// Two servers may have different files, so nothing of one is continued with another.
+	own := *d
+	own.unnamed = true
 	for _, o := range offers {
 		f := lock.File{Name: name, Size: o.size}
-		if err := os.Remove(PartOf(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(own.partOf(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return pin, err
 		}
-		err := d.File(ctx, []string{o.url}, path, f, m(o.size))
+		err := own.File(ctx, []string{o.url}, path, f, m(o.size))
 		if err == nil || ctx.Err() != nil {
 			return f, err
 		}

@@ -138,7 +138,7 @@ test('install, cancel, continue, move and clean', async t => {
   await button('检查并修复').click();
   await page.getByText('的内容不对').waitFor();
   assert.equal(statSync(model).size, 1000);
-  await button('用下载的文件替换').click();
+  await button('下载新文件，旧文件改名保留').click();
   await page.getByText('的内容不对').waitFor({ state: 'detached' });
   await button('取消').waitFor({ state: 'detached' });
   await button('检查并修复').waitFor();
@@ -241,7 +241,7 @@ test('a damaged file of the user is replaced only after a second yes', async t =
   await it.page.getByText('的内容不对').waitFor();
   assert.deepEqual(readFileSync(file), other);
   await it.shot('6-replace');
-  await it.button('用下载的文件替换').click();
+  await it.button('下载新文件，旧文件改名保留').click();
   await it.button('检查并修复').waitFor();
   assert.deepEqual(readFileSync(file), files['m.bin']);
 });

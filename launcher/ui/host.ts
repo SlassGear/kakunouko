@@ -14,8 +14,8 @@ export interface Task {
 }
 export interface UpdateInfo { active: boolean; state: UpdateState; notices: Notice[]; previous: { version: string } | null }
 
-/** How a tool can be uninstalled. `part` is what goes: its folder or its one file. `inside` would go with it, and the page of shared content can move some of it if `movable`; `unread` says why nobody knows. */
-export interface Removal { way: 'quiet' | 'wizard' | 'trash' | 'manual'; path: string; part: string; inside: string[]; movable: boolean; unread: Problem | null; running: boolean }
+/** How a tool can be uninstalled. `part` is what goes: its folder or its one file. `keeps`: only what came with the program goes, and the rest of the folder stays. `inside` would go with it, and the page of shared content can move some of it if `movable`; `unread` says why nobody knows. */
+export interface Removal { way: 'quiet' | 'wizard' | 'trash' | 'manual'; path: string; part: string; keeps: boolean; inside: string[]; movable: boolean; unread: Problem | null; running: boolean }
 
 type Answer<T> = Promise<{ result?: T; problem?: Problem }>;
 interface Host {

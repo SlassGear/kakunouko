@@ -131,12 +131,13 @@ func TestPartialFileFromBefore(t *testing.T) {
 	for name, c := range map[string]struct {
 		part []byte
 		urls []string
+		kept bool // It may be from another program.
 	}{
-		"good":                       {content[:1000], []string{serve(t, good)}},
-		"complete":                   {content, []string{"http://127.0.0.1:1/unreachable"}},
-		"wrong bytes":                {make([]byte, 1000), []string{serve(t, good)}},
-		"too long":                   {make([]byte, len(content)+1), []string{serve(t, good)}},
-		"first source cannot resume": {content[:1000], []string{noRange, serve(t, good)}},
+		"good":                       {content[:1000], []string{serve(t, good)}, false},
+		"complete":                   {content, []string{"http://127.0.0.1:1/unreachable"}, false},
+		"wrong bytes":                {make([]byte, 1000), []string{serve(t, good)}, true},
+		"too long":                   {make([]byte, len(content)+1), []string{serve(t, good)}, true},
+		"first source cannot resume": {content[:1000], []string{noRange, serve(t, good)}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "a.bin")
@@ -146,6 +147,9 @@ func TestPartialFileFromBefore(t *testing.T) {
 			if err := get(t, New("test"), path, c.urls...); err != nil {
 				t.Error(err)
 			}
+			if got, err := os.ReadFile(PartOf(path) + "-kept"); c.kept != (err == nil) || c.kept && !bytes.Equal(got, c.part) {
+				t.Errorf("kept %d bytes, %v", len(got), err)
+			}
 		})
 	}
 	// With no other source, starting again is the only way.
@@ -153,6 +157,21 @@ func TestPartialFileFromBefore(t *testing.T) {
 	os.WriteFile(PartOf(path), content[:1000], 0o644)
 	if err := get(t, New("test"), path, noRange); err != nil {
 		t.Errorf("only source cannot resume: %v", err)
+	}
+	if left, _ := filepath.Glob(path + ".*"); len(left) > 0 {
+		t.Errorf("left: %v", left)
+	}
+	// Nor does it cost what was there when that fails as well.
+	path = filepath.Join(t.TempDir(), "a.bin")
+	os.WriteFile(PartOf(path), content[:200<<10], 0o644)
+	if err := get(t, New("test"), path, serve(t, func(w http.ResponseWriter, r *http.Request) { r.Header.Del("Range"); drops(100<<10)(w, r) })); err == nil {
+		t.Error("it was downloaded")
+	}
+	if got, _ := os.ReadFile(PartOf(path)); !bytes.Equal(got, content[:200<<10]) {
+		t.Errorf("%d bytes are left", len(got))
+	}
+	if left, _ := filepath.Glob(path + ".*"); len(left) != 1 {
+		t.Errorf("left: %v", left)
 	}
 }
 

@@ -252,6 +252,22 @@ test('a fixed task cannot be cancelled', async () => {
   assert.equal(await done, false);
 });
 
+test('what somebody put into the folder only stops a version that would delete it', async () => {
+  let version = '0.4.2', previous = '0.4.1';
+  const { it, options, holds } = updates('launcher', { mustBeOwn: () => { throw failure('update.inside'); } });
+  const create = it.createUpdater;
+  it.createUpdater = o => ({ ...create(o), get state() { return { state: 'ready', version }; }, previous: async () => ({ version: previous }), prepareGoBack: async () => { holds.push('back'); return { state: 'ready' }; } });
+  await it.download('tape-deck');
+  assert.ok(holds.includes('download'));
+  await assert.rejects(it.prepareGoBack('tape-deck'), { key: 'update.inside' });
+  previous = '0.4.2';
+  await it.prepareGoBack('tape-deck');
+  assert.ok(holds.includes('back'));
+  version = '0.4.1';
+  assert.throws(() => it.download('tape-deck'), { key: 'update.inside' });
+  await assert.rejects(options['tape-deck'].managed.install('/none', '', async () => true), { key: 'update.inside' });
+});
+
 test('an update stops at what somebody put into the folder, before the download and before the installation', async () => {
   let files = ['/deck/songs'];
   const { it, options, holds } = updates('launcher', { mustBeOwn: () => { if (files.length) throw failure('update.inside'); } });

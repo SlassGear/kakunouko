@@ -6,7 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { ALONE } = require('./sessions.cjs');
 const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
-const { foreignIn } = require('./removal.cjs');
+const { mustBeOwn } = require('../kit/program-folder.cjs');
+const { keepsFrom, shippedOf } = require('./removal.cjs');
 
 const NOTHING = '0.0.0'; // Older than every release.
 const TARGET = process.arch !== 'x64' ? '' : { win32: 'windows-x64-nsis', linux: 'linux-x64-appimage' }[process.platform] ?? '';
@@ -17,17 +18,11 @@ async function sha512Of(file) {
   return hash.digest('base64');
 }
 
-/** On Windows an update deletes the whole folder of the old version, with all that somebody put there. */
-function mustBeOwn(tool, foreign = process.platform === 'win32' ? foreignIn : () => []) {
-  const files = foreign(tool.path);
-  if (files.length) throw problem('update.inside', files.join('\n'), { path: path.dirname(tool.path), names: files.map(file => path.basename(file)).join(', ') });
-}
-
 /** Puts the checked installer in the place of the tool. On Windows it also starts the tool. */
 async function install(tool, file, sha512) {
   if (process.platform === 'win32') {
     const code = await new Promise((resolve, reject) => {
-      const child = spawn(file, ['--updated', '/S', '--force-run'], { stdio: 'ignore', windowsHide: true });
+      const child = spawn(file, ['--updated', '/S', '--force-run'], { stdio: 'ignore' }); // Not windowsHide: it says what is in the way.
       child.once('error', reject);
       child.once('close', resolve);
     });
@@ -67,6 +62,9 @@ class Updates {
   /** The addresses are built in. Without one there is nothing to ask. */
   active(app) { return this.releases[app]?.length > 0; }
 
+  /** Throws when `version` in the place of this tool could cost the user what is in its folder. */
+  #lookInto(app, { path: program, version: now }, version) { if (!keepsFrom(app, version)) this.mustBeOwn(program, { version, shipped: shippedOf(app, now) }); }
+
   #get(app) {
     const fresh = app !== this.own.app && !this.find(app);
     let updater = this.all.get(app);
@@ -84,7 +82,7 @@ class Updates {
         if (this.tasks.active().some(t => (t.app === app ? t.name !== 'install-update' : t.state === 'running' && ALONE.includes(t.name)))) return 'task';
         return await isRunning(tool.path) ? 'tool-open' : null;
       },
-      shutdown: self ? async () => { if (this.own.path) this.mustBeOwn(this.own); await this.own.shutdown(); } : async () => {},
+      shutdown: self ? async () => { if (this.own.path) this.#lookInto(app, this.own, updater.state.version); await this.own.shutdown(); } : async () => {},
       managed: self ? undefined : fresh ? {
         version: () => NOTHING,
         target: TARGET,
@@ -107,7 +105,7 @@ class Updates {
         install: async (file, sha512, still) => {
           const tool = this.find(app), { version } = updater.state;
           // Holding may have waited for a whole move.
-          if (await this.hold(app, async () => await still() && (this.mustBeOwn(tool), await install(tool, file, sha512), true)) === false) return false;
+          if (await this.hold(app, async () => await still() && (this.#lookInto(app, tool, version), await install(tool, file, sha512), true)) === false) return false;
           await this.installed(app, { path: tool.path, version });
           await this.after(app);
           return undefined;
@@ -159,11 +157,12 @@ class Updates {
 
   download(app) {
     const now = app === this.own.app ? this.own : this.find(app);
-    if (now?.path) this.mustBeOwn(now); // Before a long download.
+    if (now?.path) this.#lookInto(app, now, this.#get(app).state.version); // Before a long download.
     return this.#fetch(app, 'update', this.#get(app).state.version ?? '', updater => updater.download());
   }
   async prepareGoBack(app) {
-    const wanted = await this.#get(app).previous();
+    const wanted = await this.#get(app).previous(), now = app === this.own.app ? this.own : this.find(app);
+    if (now?.path) this.#lookInto(app, now, wanted?.version);
     return this.#fetch(app, 'update', wanted?.version ?? '', updater => updater.prepareGoBack());
   }
 

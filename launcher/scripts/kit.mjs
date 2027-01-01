@@ -13,7 +13,8 @@ mkdirSync(path.join(here, 'kit/bin'), { recursive: true });
 run('go', ['build', '-trimpath', '-ldflags=-s', '-o', `launcher/kit/bin/kakunouko${windows ? '.exe' : ''}`, './cmd/kakunouko'], root, { CGO_ENABLED: '0' });
 if (!existsSync(path.join(client, 'node_modules'))) run('npm', ['ci', '--no-audit', '--no-fund'], client);
 run('npm', ['run', 'build'], client);
-for (const name of ['index.cjs', 'THIRD_PARTY.txt']) cpSync(path.join(client, name), path.join(here, 'kit', name));
+for (const name of ['index.cjs', 'THIRD_PARTY.txt', 'src/program-folder.cjs']) cpSync(path.join(client, name), path.join(here, 'kit', path.basename(name)));
+cpSync(path.join(client, 'nsis'), path.join(here, 'kit/nsis'), { recursive: true });
 
 // What the page and the Go program contain. Each package has its licence in its folder.
 const add = (name, version, folder) => {

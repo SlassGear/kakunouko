@@ -15,7 +15,7 @@ const table = {
   resume: ['继续下载', 'Continue'],
   verify: ['校验', 'Check'],
   repair: ['检查并修复', 'Check and repair'],
-  replace: ['用下载的文件替换', 'Replace it with a download'],
+  replace: ['下载新文件，旧文件改名保留', 'Download a new one and keep this under another name'],
   details: ['查看 {count} 项', 'Show {count} items'],
   forgetFile: ['不再使用指定的文件', 'Forget the file I chose'],
   readOnly: ['只读取这里的模型', 'Only read the models there'],
@@ -158,6 +158,7 @@ const table = {
   'error.release.unreachable': ['没能检查更新。请检查网络后重试。', 'Could not check for updates. Check the network and try again.'],
   'error.release.invalid': ['收到的更新信息不正确，没有使用。', 'The update information is not valid and was not used.'],
   'error.update.damaged': ['下载好的安装包后来被改动过，没有安装。请重试，会重新下载。', 'The installer was changed after it was downloaded and was not used. Try again to download it anew.'],
+  'error.update.inside': ['更新会清空程序文件夹，而 {path} 里有不属于程序的内容：{names}。请先把它们移到别处。什么也没有改动。', 'An update empties the program folder, and {path} holds things that are not part of the program: {names}. Move them somewhere else first. Nothing was changed.'],
   'error.update.failed': ['更新没有完成。', 'The update did not finish.'],
   'error.unknown': ['操作没有完成。', 'That did not work.'],
 } as const satisfies Record<string, readonly [string, string]>;
