@@ -230,24 +230,170 @@ func TestCleanSparesAPackWithoutAList(t *testing.T) {
 	key(t, err, "clean.needed")
 }
 
-// A file larger than what is hashed is ours by its time alone.
-func TestALargeFileWrittenLaterIsKept(t *testing.T) {
-	w := newWorld(t)
-	s := w.open("one")
-	w.install(s, InstallOptions{})
-	pack, _ := w.ready(s)
-	large := filepath.Join(pack, "large")
-	check(t, os.WriteFile(large, nil, 0o644))
-	check(t, os.Truncate(large, hashable+1))
+// swapped puts other content of the same size in the place of a file of ours, with any time.
+// Windows keeps the time of what is copied, and tuned weights are as large as the original.
+func swapped(t *testing.T, pack string, old time.Time) (file string) {
+	t.Helper()
+	file = breakPack(t, pack)
+	check(t, os.Chtimes(file, old, old))
+	return file
+}
+
+func TestAFileOfTheSameSizeWithAnOldTimeIsNotOurs(t *testing.T) {
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	t.Run("repair", func(t *testing.T) {
+		w := newWorld(t)
+		s := w.open("one")
+		w.install(s, InstallOptions{})
+		pack, _ := w.ready(s)
+		swapped(t, pack, old)
+		w.install(s, InstallOptions{Repair: true})
+		holds(t, filepath.Join(pack+"-kept", "lib", "data.txt"), "atad")
+		if got := tree(t, pack+"-kept"); len(got) != 1 {
+			t.Errorf("kept: %v", got)
+		}
+	})
+	t.Run("clean", func(t *testing.T) {
+		w := newWorld(t)
+		s := w.open("one")
+		w.install(s, InstallOptions{})
+		pack, _ := w.ready(s)
+		file := swapped(t, pack, old)
+		s.Close()
+		_, err := w.later().Clean(ctx, []string{pack}, nil)
+		check(t, err)
+		holds(t, file, "atad")
+		if got := tree(t, pack); len(got) != 1 {
+			t.Errorf("left: %v", got)
+		}
+	})
+	t.Run("move", func(t *testing.T) {
+		w := newWorld(t)
+		s := w.open("one")
+		w.install(s, InstallOptions{})
+		pack, _ := w.ready(s)
+		from := filepath.Dir(pack)
+		aside := filepath.Join(from, ".staging-other-0123456789abcdef", "old")
+		check(t, os.MkdirAll(filepath.Dir(aside), 0o755))
+		check(t, copyTree(ctx, pack, aside, fetch.NewMeter(nil, fetch.Progress{})))
+		swapped(t, aside, old)
+		check(t, s.MoveLocation(ctx, Components, filepath.Join(w.home, "to"), MoveOptions{}))
+		holds(t, filepath.Join(from, "other-0123456789abcdef-kept", "lib", "data.txt"), "atad")
+	})
+}
+
+// oldList writes the list as versions before the times did.
+func oldList(t *testing.T, pack string) {
+	t.Helper()
 	files, err := packFiles(pack)
 	check(t, err)
-	files[0].Path, files[0].Size = "large", hashable+1
-	check(t, osfs.WriteJSON(ctx, filepath.Join(pack, filesName), map[string]any{"files": files[:1]}))
-	check(t, os.Chtimes(large, modified, time.Now().Add(time.Hour)))
-	check(t, strip(ctx, pack))
-	if !exists(large) {
-		t.Error("it is gone")
+	for n := range files {
+		files[n].Modified = 0
 	}
+	check(t, osfs.WriteJSON(ctx, filepath.Join(pack, filesName), map[string]any{"schema_version": 1, "files": files}))
+}
+
+// Another time, or none in the list, costs a hash and keeps nothing of ours.
+func TestOurFilesWithOtherTimesAreStillOurs(t *testing.T) {
+	for name, edit := range map[string]func(t *testing.T, pack string){
+		"old list": oldList,
+		"other times": func(t *testing.T, pack string) {
+			for name := range entries {
+				check(t, os.Chtimes(filepath.Join(pack, filepath.FromSlash(name)), time.Now(), modified.Add(time.Second)))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			s := w.open("one")
+			w.install(s, InstallOptions{})
+			pack, _ := w.ready(s)
+			edit(t, pack)
+			s.Close()
+			_, err := w.later().Clean(ctx, []string{pack}, nil)
+			check(t, err)
+			if exists(pack) {
+				t.Errorf("left: %v", tree(t, pack))
+			}
+		})
+	}
+}
+
+// The same pack, installed by an older version in one of the folders.
+func TestMovePacksWithListsOfDifferentVersions(t *testing.T) {
+	eachMove(t, func(t *testing.T) {
+		for _, older := range []string{"source", "target"} {
+			w := newWorld(t)
+			s := w.open("one")
+			w.install(s, InstallOptions{})
+			pack, _ := w.ready(s)
+			to := filepath.Join(w.home, "to")
+			there := filepath.Join(to, filepath.Base(pack))
+			check(t, os.MkdirAll(to, 0o755))
+			check(t, copyTree(ctx, pack, there, fetch.NewMeter(nil, fetch.Progress{})))
+			oldList(t, map[string]string{"source": pack, "target": there}[older])
+			check(t, s.MoveLocation(ctx, Components, to, MoveOptions{}))
+			w.ready(s)
+			if exists(pack) {
+				t.Errorf("the one with the list of the %s is still there", older)
+			}
+		}
+	})
+}
+
+// Somebody keeps the folder of a pack on another disk and has a link in its place.
+func TestAPackBehindALink(t *testing.T) {
+	linked := func(t *testing.T) (w *world, s *Store, pack, elsewhere string) {
+		w = newWorld(t)
+		s = w.open("one")
+		w.install(s, InstallOptions{})
+		pack, _ = w.ready(s)
+		elsewhere = filepath.Join(w.home, "elsewhere")
+		check(t, os.Rename(pack, elsewhere))
+		linkTo(t, elsewhere, pack)
+		put(t, filepath.Join(elsewhere, "song"), "mine")
+		return w, s, pack, elsewhere
+	}
+	t.Run("repair", func(t *testing.T) {
+		w, s, pack, elsewhere := linked(t)
+		breakPack(t, pack)
+		before := len(tree(t, elsewhere))
+		w.install(s, InstallOptions{Repair: true})
+		holds(t, filepath.Join(pack+"-kept", "song"), "mine")
+		if got := tree(t, elsewhere); len(got) != before {
+			t.Errorf("the real folder has %v", got)
+		}
+		if left, _ := filepath.Glob(filepath.Join(filepath.Dir(pack), ".staging-*")); len(left) > 0 {
+			t.Errorf("left: %v", left)
+		}
+		if u := usageOf(t, s, pack+"-kept"); u != nil && u.Removable {
+			t.Error("the folder elsewhere is offered")
+		}
+	})
+	t.Run("move after a killed repair", func(t *testing.T) {
+		w, s, pack, elsewhere := linked(t)
+		from := filepath.Dir(pack)
+		staging := filepath.Join(from, ".staging-"+filepath.Base(pack))
+		check(t, os.MkdirAll(staging, 0o755))
+		check(t, os.Rename(pack, filepath.Join(staging, "old")))
+		before := len(tree(t, elsewhere))
+		check(t, s.MoveLocation(ctx, Components, filepath.Join(w.home, "to"), MoveOptions{}))
+		holds(t, filepath.Join(pack+"-kept", "song"), "mine")
+		if got := tree(t, elsewhere); len(got) != before {
+			t.Errorf("the real folder has %v", got)
+		}
+	})
+	t.Run("clean", func(t *testing.T) {
+		w, s, pack, elsewhere := linked(t)
+		s.Close()
+		n := w.later()
+		_, err := n.Clean(ctx, []string{pack}, nil)
+		check(t, err)
+		holds(t, filepath.Join(pack, "song"), "mine") // Still to be found.
+		if got := tree(t, elsewhere); len(got) != 1 {
+			t.Errorf("left: %v", got)
+		}
+	})
 }
 
 func TestMoveDoesNotClaimAModelThatWasThere(t *testing.T) {

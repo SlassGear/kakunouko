@@ -1177,11 +1177,16 @@ func stripReplaced(ctx context.Context, top string) error {
 		copies, _ := os.ReadDir(filepath.Join(top, e.Name()))
 		for _, c := range copies {
 			folder := filepath.Join(top, e.Name(), c.Name())
-			if _, err := packFiles(folder); err != nil || c.Name() == "pack" {
+			if c.Name() == "pack" {
 				continue
 			}
-			if err := strip(ctx, folder); err != nil {
-				return err
+			if c.IsDir() { // What a link leads to is not in this folder.
+				if _, err := packFiles(folder); err != nil {
+					continue
+				}
+				if err := strip(ctx, folder); err != nil {
+					return err
+				}
 			}
 			if kept := strings.TrimPrefix(e.Name(), ".staging-") + "-kept"; exists(folder) {
 				if err := rename(ctx, folder, osfs.FreeName(filepath.Join(top, kept), "")); err != nil {
@@ -1317,6 +1322,9 @@ func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (
 		case how == named:
 			return nil
 		}
+		if rel == filesName && sameList(path, other) {
+			return nil
+		}
 		mine, err := d.Info()
 		if err != nil {
 			return err
@@ -1338,6 +1346,17 @@ func covers(ctx context.Context, whole, part string, how care, m *fetch.Meter) (
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// sameList compares lists of packs without the times, which older versions do not write and
+// another file system may round.
+func sameList(a, b string) bool {
+	x, errA := listed(a)
+	y, errB := listed(b)
+	return errA == nil && errB == nil && slices.EqualFunc(x, y, func(f, g unpack.File) bool {
+		f.Modified = g.Modified
+		return f == g
+	})
 }
 
 func sameContent(ctx context.Context, a, b string) (bool, error) {

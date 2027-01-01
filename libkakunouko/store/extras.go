@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/SlassGear/kakunouko/libkakunouko/fetch"
 	"github.com/SlassGear/kakunouko/libkakunouko/internal/osfs"
@@ -19,17 +18,12 @@ import (
 // Programs and people put songs, models and extensions into the folder of a pack. So we
 // take away only what we can show to be ours, one file at a time, and never the folder.
 
-// hashable is the size up to which a file is hashed when its time leaves a doubt. A
-// larger one counts as somebody else's.
-const hashable = 64 << 20
-
 // sieve tells our files in the folder of a pack from those of others.
 type sieve struct {
 	folder  string
 	pack    string // the one that replaces it, "" for none
 	files   map[string]unpack.File
 	folders map[string]bool // that hold our files
-	since   time.Time       // when it was installed; what was written later may be changed
 	// take is called for what is not ours, a file or a whole folder, and reports false for
 	// a folder that has to be looked into.
 	take func(name string) (bool, error)
@@ -42,12 +36,6 @@ func sift(ctx context.Context, v sieve, files []unpack.File) error {
 		v.files[f.Path] = f
 		for at := path.Dir(f.Path); at != "." && !v.folders[at]; at = path.Dir(at) {
 			v.folders[at] = true
-		}
-	}
-	// Written last. A move keeps the times.
-	for _, name := range []string{filesName, receiptName} {
-		if info, err := os.Lstat(filepath.Join(v.folder, name)); err == nil {
-			v.since = info.ModTime()
 		}
 	}
 	if err := v.sort(ctx, ""); err != nil || !v.drop {
@@ -91,6 +79,9 @@ func (v *sieve) sort(ctx context.Context, folder string) error {
 			}
 			continue
 		}
+		if _, listed := v.files[name]; listed && !v.drop {
+			continue // Its name is taken in the new one, so the hashing can wait.
+		}
 		if !v.ours(ctx, name, e) {
 			_, err = v.take(name)
 		} else if v.drop {
@@ -128,10 +119,11 @@ func (v *sieve) ours(ctx context.Context, name string, e fs.DirEntry) bool {
 	if err != nil || info.Size() != f.Size {
 		return false
 	}
-	if !info.ModTime().After(v.since) {
-		return true
-	}
-	return f.Size <= hashable && fetch.Verify(ctx, file, lock.File{Size: f.Size, SHA256: f.SHA256}, nil) == nil
+	// A file that somebody copied here can have the same size and any time. Of our own only
+	// those have another one that were moved to a disk that cannot keep it, or are in a list
+	// without times.
+	return f.Modified == info.ModTime().UnixNano() ||
+		fetch.Verify(ctx, file, lock.File{Size: f.Size, SHA256: f.SHA256}, nil) == nil
 }
 
 // compiled reports what Python made of a module of ours: __pycache__/x.cpython-312.opt-1.pyc.
@@ -158,18 +150,24 @@ func hollow(folder string) bool {
 	}) == nil
 }
 
-// strip removes our files from the folder of a pack, and the folder if nothing else is in it.
-func strip(ctx context.Context, folder string) error {
+// strip removes our files from the folder of a pack, and the folder if nothing else is in
+// it. A link stays as long as the folder that it leads to.
+func strip(ctx context.Context, path string) error {
+	folder := real(path)
 	files, err := packFiles(folder)
 	if err != nil {
 		return err
 	}
-	return sift(ctx, sieve{folder: folder, drop: true, take: func(string) (bool, error) { return true, nil }}, files)
+	err = sift(ctx, sieve{folder: folder, drop: true, take: func(string) (bool, error) { return true, nil }}, files)
+	if err == nil && !exists(folder) {
+		os.Remove(path)
+	}
+	return err
 }
 
 // giveBack puts what others had in replaced copies of a pack, which are in working, into
 // the new one. What has no place there goes to a folder beside it. files are those of the
-// pack. With drop our old files go as well.
+// pack. With drop our old files go as well, and what was changed in them is kept.
 func giveBack(ctx context.Context, working, pack string, files []unpack.File, drop bool) error {
 	entries, err := os.ReadDir(working)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -180,7 +178,13 @@ func giveBack(ctx context.Context, working, pack string, files []unpack.File, dr
 	}
 	kept := ""
 	for _, e := range entries {
-		if e.Name() == "pack" || !e.IsDir() {
+		if e.Name() == "pack" {
+			continue
+		}
+		if !e.IsDir() { // A link to a folder that somebody keeps elsewhere.
+			if err := rename(ctx, filepath.Join(working, e.Name()), osfs.FreeName(pack+"-kept", "")); err != nil {
+				return err
+			}
 			continue
 		}
 		v := sieve{folder: filepath.Join(working, e.Name()), pack: pack, drop: drop}
