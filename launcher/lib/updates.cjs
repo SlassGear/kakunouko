@@ -22,7 +22,7 @@ async function sha512Of(file) {
 async function install(tool, file, sha512) {
   if (process.platform === 'win32') {
     const code = await new Promise((resolve, reject) => {
-      const child = spawn(file, ['--updated', '/S', '--force-run'], { stdio: 'ignore', windowsHide: true });
+      const child = spawn(file, ['--updated', '/S', '--force-run'], { stdio: 'ignore' }); // Not windowsHide: it says what is in the way.
       child.once('error', reject);
       child.once('close', resolve);
     });

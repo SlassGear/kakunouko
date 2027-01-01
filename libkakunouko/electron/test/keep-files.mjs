@@ -2,7 +2,7 @@
 // installed version would delete it. Installs into the current user's account on Windows, so it is for CI.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -167,7 +167,7 @@ await scenario('something in the way after the older version was moved', async (
   const other = `${folder} 2`, song = path.join(other, 'song.mp3');
   for (const version of ['1.0.0', '2.0.0']) {
     assert.equal(setup(version, into), 0);
-    addMine(folder);
+    if (version === '1.0.0') addMine(folder);
     write(path.join(other, EXE), readFileSync(at('app.exe')));
     write(song, 'mine');
     const program = spawn(path.join(other, EXE), [], { stdio: 'ignore' });
@@ -178,6 +178,38 @@ await scenario('something in the way after the older version was moved', async (
     await new Promise(resolve => program.once('close', resolve));
     assert.deepEqual(all(other), [EXE, 'song.mp3']);
   }
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+});
+
+await scenario('an update from within the tool says what is in the way', async (folder, into) => {
+  const powershell = (text, env) => execFileSync('powershell', ['-NoProfile', '-Command', text], { encoding: 'utf8', env: { ...process.env, ...env } }).trim();
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  const holder = spawn('powershell', ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); Write-Output held; Start-Sleep 600"],
+    { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, HELD: path.join(folder, 'songs/我的 歌.mp3') } }); // As a player does.
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  const installer = spawn(at('out/Keep-3.0.0.exe'), ['/S', '--updated', '--force-run'], { stdio: 'ignore' }), code = new Promise(resolve => installer.once('close', resolve));
+  await until('there is a window', () => powershell(`(Get-Process -Id ${installer.pid}).MainWindowHandle -ne 0`) === 'True');
+  powershell(`(Get-Process -Id ${installer.pid}).CloseMainWindow()`); // Like Cancel.
+  assert.notEqual(await code, 0);
+  const running = () => powershell('@(Get-Process | ? { $_.Path -eq $env:PROGRAM }).Count', { PROGRAM: realpathSync.native(path.join(folder, EXE)) }) === '1';
+  await until('the older version runs again', running);
+  execFileSync('taskkill', ['/F', '/IM', EXE], { stdio: 'ignore' });
+  holder.kill();
+  await new Promise(resolve => holder.once('close', resolve));
+  holds(folder, '1.0.0');
+  assert.equal(setup('3.0.0'), 0);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/currentuser');
+});
+
+await scenario('an installer that was interrupted before it wrote the uninstaller', async (folder, into) => {
+  assert.equal(setup('2.0.0', into), 0);
+  addMine(folder);
+  unlinkSync(path.join(folder, UNINSTALL));
+  assert.equal(setup('3.0.0', into), 0);
+  holds(folder, '3.0.0');
   await uninstall(folder, '/currentuser');
   kept(folder);
 });

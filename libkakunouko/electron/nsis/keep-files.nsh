@@ -393,7 +393,14 @@
       ${else}
         WriteRegStr HKCU "${KEPT_KEY}" $R0 "1"
       ${endIf}
+      StrCpy $R3 ""
       ${if} ${FileExists} "$R0\${UNINSTALL_FILENAME}"
+        StrCpy $R3 "1"
+      ${elseIf} ${FileExists} "$R0\${OWN_LIST}" ; The uninstaller comes last, so an interrupted installer leaves these two.
+      ${andIf} ${FileExists} "$R0\${APP_EXECUTABLE_FILENAME}"
+        StrCpy $R3 "1"
+      ${endIf}
+      ${if} $R3 != ""
         ClearErrors
         FileOpen $R3 "$R0\${EARLIER_MARK}" w
         ${ifNot} ${Errors}
@@ -582,7 +589,11 @@
 
     ; The older uninstaller failed with the code $R0. The older version stays as complete as that left it.
     Function giveUp
-      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+      ${if} ${isForceRun}
+        MessageBox MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST "$(uninstallFailed): $R0"
+      ${else}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+      ${endIf}
       Call leave
     FunctionEnd
 
