@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('../lib/removal.cjs');
+const { keepsFrom, shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, outermost, leftOf, remove } = require('../lib/removal.cjs');
 const { Installs, mustBeFree, valueIn } = require('../lib/installs.cjs');
 
 const windows = process.platform === 'win32';
@@ -78,6 +78,8 @@ test('with the list of the published versions, what is deep in the folders of th
   assert.ok(shipped.length > 700);
   for (const other of ['0.4.2', '0.1.9']) assert.equal(shippedOf('tape-deck', other), undefined);
   assert.equal(shippedOf('unknown', '0.4.1'), undefined);
+  assert.deepEqual(['0.4.1', '0.4.2', '0.10.0', undefined].map(version => keepsFrom('tape-deck', version)), [false, true, true, false]);
+  assert.equal(keepsFrom('unknown', '9.0.0'), false);
   const inside = shipped.find(file => file.startsWith('resources/studio/') && file.split('/').length > 3), program = write('Deck', 'Tape Deck.exe');
   write('Deck', ...inside.split('/'));
   for (const name of ['Uninstall Tape Deck.exe', 'resources/elevate.exe', 'resources/app-update.yml']) write('Deck', ...name.split('/'));

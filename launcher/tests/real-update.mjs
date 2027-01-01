@@ -303,6 +303,8 @@ try {
     expect(TAPE_DECK[0]).toBe(`v${had}`);
     await new Promise(resolve => setTimeout(resolve, 5000));
     stopAll();
+    const song = path.join(path.dirname(program), '我的 songs/a.mp3'), model = path.join(path.dirname(program), 'resources/studio/models/m.safetensors');
+    if (windows) for (const file of [song, model]) { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, path.basename(file)); }
     const again = await open(launcher), row = again.page.getByRole('listitem', { name: 'Tape Deck' });
     await expect(row).toContainText(wanted, { timeout: 60_000 });
     await row.getByRole('button', { name: /^(管理|Manage)$/ }).click();
@@ -310,6 +312,7 @@ try {
     await again.page.getByRole('button', { name: INSTALL }).click({ timeout: 600_000 });
     await expect(again.page.getByRole('main')).toContainText(new RegExp(`(当前版本|Version) ${RegExp.escape(wanted)}`), { timeout: 120_000 });
     if (!windows) expect(createHash('sha512').update(readFileSync(program)).digest('base64')).toBe(files[target].sha512);
+    if (windows) for (const file of [song, model]) expect(readFileSync(file, 'utf8')).toBe(path.basename(file));
     say(`Tape Deck went from ${had} to ${wanted}`);
     await again.page.screenshot({ path: path.join(shots, `real-update-tape-deck-${process.platform}.png`) });
     await again.page.getByRole('button', { name: /^(返回|Back)$/ }).click();

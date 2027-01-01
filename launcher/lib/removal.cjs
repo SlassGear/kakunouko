@@ -25,10 +25,22 @@ function wayOf(program, entries = []) {
   return known[0].all ? 'wizard' : 'quiet';
 }
 
-/** The files of the published versions of `app` that empty their folder, if `version` is one of them. */
-function shippedOf(app, version, folder = path.join(__dirname, '../shipped')) {
-  const [head, ...files] = (fs.existsSync(path.join(folder, `${app}.txt`)) ? fs.readFileSync(path.join(folder, `${app}.txt`), 'utf8') : '').split(/\r?\n/).filter(Boolean);
+/** The versions of `app` that empty their folder, {from, until, files}, where that was written down. */
+function emptying(app, file = path.join(__dirname, '../shipped', `${app}.txt`)) {
+  const [head, ...files] = (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split(/\r?\n/).filter(Boolean);
   const [, from, until] = /^# from (\S+) until (\S+)$/.exec(head ?? '') ?? [];
+  return { from, until, files };
+}
+
+/** Whether the installer of `version` keeps what the user put into the folder, also when it replaces one that would not. */
+function keepsFrom(app, version) {
+  const { until } = emptying(app);
+  return Boolean(until && version && !reaches(until, version));
+}
+
+/** The files of the published versions of `app` that empty their folder, if `version` is one of them. */
+function shippedOf(app, version) {
+  const { from, until, files } = emptying(app);
   return until && version && reaches(version, from) && reaches(until, version) ? files : undefined;
 }
 
@@ -119,4 +131,4 @@ async function remove(program, way, { trash, entries, run = spawn, working = uni
   throw problem('remove.unfinished', 'The uninstaller did not finish in time', { path: program });
 }
 
-module.exports = { shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove };
+module.exports = { keepsFrom, shippedOf, wayOf, ownPart, insideOf, linksIn, foreignIn, keepsFiles, outermost, leftOf, remove };

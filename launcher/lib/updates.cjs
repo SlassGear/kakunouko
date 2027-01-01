@@ -7,7 +7,7 @@ const path = require('node:path');
 const { ALONE } = require('./sessions.cjs');
 const { problem, freshOf, isRunning, targetOf } = require('./tools.cjs');
 const { mustBeOwn } = require('../kit/program-folder.cjs');
-const { shippedOf } = require('./removal.cjs');
+const { keepsFrom, shippedOf } = require('./removal.cjs');
 
 const NOTHING = '0.0.0'; // Older than every release.
 const TARGET = process.arch !== 'x64' ? '' : { win32: 'windows-x64-nsis', linux: 'linux-x64-appimage' }[process.platform] ?? '';
@@ -63,7 +63,7 @@ class Updates {
   active(app) { return this.releases[app]?.length > 0; }
 
   /** Throws when `version` in the place of this tool could cost the user what is in its folder. */
-  #lookInto(app, { path: program, version: now }, version) { this.mustBeOwn(program, { version, shipped: shippedOf(app, now) }); }
+  #lookInto(app, { path: program, version: now }, version) { if (!keepsFrom(app, version)) this.mustBeOwn(program, { version, shipped: shippedOf(app, now) }); }
 
   #get(app) {
     const fresh = app !== this.own.app && !this.find(app);
