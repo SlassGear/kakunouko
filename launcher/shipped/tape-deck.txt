@@ -1,4 +1,4 @@
-# until 0.4.1
+# from 0.2.0 until 0.4.1
 LICENSE.electron.txt
 LICENSES.chromium.html
 Tape Deck.exe

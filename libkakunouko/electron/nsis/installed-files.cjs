@@ -21,14 +21,14 @@ function listOf(files) {
 
 /**
  * `installer/earlier-files.txt` of the project names every file of every version that had no list yet, one path in a
- * line after `# until <the last of them>`. What it does not name is taken for the user's and stays.
+ * line after `# from <the first of them> until <the last>`. What it does not name is taken for the user's and stays.
  */
 module.exports = async ({ appOutDir, electronPlatformName, packager }) => {
   if (electronPlatformName !== 'win32') return;
   const earlier = path.join(packager.projectDir, 'installer/earlier-files.txt');
   const old = fs.existsSync(earlier) ? fs.readFileSync(earlier, 'utf8').split(/\r?\n/).filter(Boolean) : [];
   const head = old[0]?.startsWith('#') ? old.shift() : '';
-  if (old.length && !/^# until \d+\.\d+\.\d+$/.test(head)) throw new Error(`${earlier} must begin with "# until <version>"`);
+  if (old.length && !/^# from \d+\.\d+\.\d+ until \d+\.\d+\.\d+$/.test(head)) throw new Error(`${earlier} must begin with "# from <version> until <version>"`);
   const before = old.map(line => line.replaceAll('/', '\\')), files = [...filesIn(appOutDir), ...LATER];
   const wrong = [...files, ...before].find(file => /^[\\.]|[:*?"<>|\r\n]|\\\.{0,2}(\\|$)/.test(file) || file.length > 240);
   if (wrong !== undefined) throw new Error(`The installer cannot handle this name: ${wrong}`);

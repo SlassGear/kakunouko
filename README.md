@@ -87,9 +87,9 @@ electron-builder 默认的 Windows 安装包在更新和卸载时清空整个安
 "nsis": { "include": "node_modules/@slassgear/libkakunouko-electron/nsis/keep-files.nsh", "oneClick": false, "perMachine": false }
 ```
 
-- 安装包里会有一份文件清单 `resources/installed-files.txt`，更新和卸载只删清单里的文件。程序开着或有文件被占用时，什么也不改就停下；只有应用内更新会结束工具自己退出后残留的进程，静默卸载（`/S`）会结束正在运行的工具。程序自带的文件即使被用户改过，也算程序的。
+- 安装包里会有一份文件清单 `resources/installed-files.txt`，更新和卸载只删清单里的文件。程序开着或有文件被占用时（包括用户放在里面、正被播放器打开的歌曲），什么也不改就停下；应用内更新会弹窗说明，取消后重新打开旧版；只有应用内更新会结束工具自己退出后残留的进程，静默卸载（`/S`）会结束正在运行的工具。程序自带的文件即使被用户改过，也算程序的。
 - 安装前先把整个文件夹改名为 `<文件夹> (kept files) 1`，装好后删掉其中旧版带来的文件，其余放回原处。旧版卸载失败就全部放回；中途断电的，下次安装时放回，装到别处也一样。同名文件不覆盖，留在改名后的文件夹里，安装界面会说明；静默安装不提示。指向别处的链接不跟进去。
-- 没有清单的旧版，它的卸载程序会清空整个文件夹。工具要把这些旧版带过的全部文件写进 `installer/earlier-files.txt`：第一行 `# until <最后一个没有清单的版本>`，之后每行一个路径。没写的会当作用户的文件留下。
+- 没有清单的旧版，它的卸载程序会清空整个文件夹。工具要把这些旧版带过的全部文件写进 `installer/earlier-files.txt`：第一行 `# from <第一个> until <最后一个没有清单的版本>`，之后每行一个路径。没写的会当作用户的文件留下。
 - 工具已有自己的 `include` 时，在里面 `!include` 这一份；`customHeader`、`customInit`、`customUnInit`、`customInstall`、`customRemoveFiles`、`customCheckAppRunning` 和 `customUnInstallCheck`（及 `…CurrentUser`）已被它使用。
 
 没有这份清单的旧版由 `createUpdater` 把关：安装文件夹里有不属于安装包的内容就不更新，报 `update.inside`。退回到这样的旧版时也一样。

@@ -76,7 +76,7 @@ test('what is not from the package of the tool is seen, whatever it is', t => {
 test('with the list of the published versions, what is deep in the folders of the package is seen too', t => {
   const { at, write } = world(t), shipped = shippedOf('tape-deck', '0.4.1');
   assert.ok(shipped.length > 700);
-  assert.equal(shippedOf('tape-deck', '0.4.2'), undefined);
+  for (const other of ['0.4.2', '0.1.9']) assert.equal(shippedOf('tape-deck', other), undefined);
   assert.equal(shippedOf('unknown', '0.4.1'), undefined);
   const inside = shipped.find(file => file.startsWith('resources/studio/') && file.split('/').length > 3), program = write('Deck', 'Tape Deck.exe');
   write('Deck', ...inside.split('/'));

@@ -9,7 +9,7 @@
 
 !define OWN_LIST "resources\installed-files.txt"
 !define EARLIER_LIST "resources\earlier-files.txt" ; What the versions without a list brought.
-!define EARLIER_MARK "earlier-version.tmp" ; Such a version was in this folder.
+!define EARLIER_MARK "earlier-version.tmp" ; A version of this tool was in this folder, and not another one with such a list.
 !define KEPT " (kept files)"
 !define KEPT_KEY "${INSTALL_REGISTRY_KEY} kept files" ; The folders with something next to them. The uninstaller deletes the other key.
 
@@ -211,7 +211,9 @@
     StrCpy $R0 $R9
     Call realFolder
     StrCpy $keepLeft "?"
+    ${GetParent} $R9 $R1
     ${if} $R0 == $R9
+    ${andIf} ${FileExists} "$R1\*.*" ; Its disk may be away.
       StrCpy $keepLeft ""
       Call putBack
     ${endIf}
@@ -229,6 +231,15 @@
     ${endIf}
   ${loop}
   DeleteRegKey /ifempty ${ROOT} "${KEPT_KEY}"
+!macroend
+
+; An update from within the tool is silent, but somebody is there who can close what is in the way.
+!macro keepFilesAskAgain
+  ${if} ${isForceRun}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_TOPMOST $R4 IDRETRY again
+  ${else}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION $R4 /SD IDCANCEL IDRETRY again
+  ${endIf}
 !macroend
 
 !macro customHeader
@@ -346,9 +357,8 @@
           !insertmacro keepFilesProcesses "$$p | % { Stop-Process -Id $$_.ProcessId -Force }" $R1
         ${elseIf} $R3 > 15
           !insertmacro keepFilesSay "${PRODUCT_NAME} 正在运行。请保存并关闭它，再重试。目前什么也没有改动。" "${PRODUCT_NAME} is running. Save your work and close it, then try again. Nothing was changed." $R4
-          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION $R4 /SD IDCANCEL IDRETRY again
-          SetErrorLevel 2
-          Quit
+          !insertmacro keepFilesAskAgain
+          Call leave
         ${endIf}
         Sleep 500
       ${loop}
@@ -370,8 +380,7 @@
       ${if} $R1 < 4
         !insertmacro keepFilesSay "不能直接装在 $R0，请选择一个文件夹。目前什么也没有改动。" "${PRODUCT_NAME} cannot go straight into $R0. Choose a folder. Nothing was changed." $R4
         MessageBox MB_OK|MB_ICONEXCLAMATION $R4 /SD IDOK
-        SetErrorLevel 2
-        Quit
+        Call leave
       ${endIf}
       StrCpy $R1 1
       ${doWhile} ${FileExists} "$R0${KEPT} $R1"
@@ -385,7 +394,6 @@
         WriteRegStr HKCU "${KEPT_KEY}" $R0 "1"
       ${endIf}
       ${if} ${FileExists} "$R0\${UNINSTALL_FILENAME}"
-      ${andIfNot} ${FileExists} "$R0\${OWN_LIST}"
         ClearErrors
         FileOpen $R3 "$R0\${EARLIER_MARK}" w
         ${ifNot} ${Errors}
@@ -403,12 +411,9 @@
         IntOp $R3 $R3 + 1
         ${if} $R3 > 20
           !insertmacro keepFilesSay "$R0 里有文件正在使用，或者没有权限改动它。请关闭 ${PRODUCT_NAME} 和打开这个文件夹的程序，再重试。目前什么也没有改动。" "Files in $R0 are in use, or it may not be changed. Close ${PRODUCT_NAME} and whatever has this folder open, then try again. Nothing was changed." $R4
-          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION $R4 /SD IDCANCEL IDRETRY again
+          !insertmacro keepFilesAskAgain
           Delete "$R0\${EARLIER_MARK}"
-          ; Those that were moved before this one.
-          Call putAllBack
-          SetErrorLevel 2
-          Quit
+          Call leave
         ${endIf}
         Sleep 500
       ${loop}
@@ -497,10 +502,11 @@
         ${if} ${FileExists} "$R0\*.*"
           ; Only right after the older version: later there may be files of the user with the names of ours.
           StrCpy $R1 ""
-          ${if} ${FileExists} "$R0\${OWN_LIST}"
-            StrCpy $R1 "$R0\${OWN_LIST}"
-          ${elseIf} ${FileExists} "$R0\${EARLIER_MARK}"
+          ${if} ${FileExists} "$R0\${EARLIER_MARK}"
             StrCpy $R1 "$INSTDIR\${EARLIER_LIST}"
+            ${if} ${FileExists} "$R0\${OWN_LIST}"
+              StrCpy $R1 "$R0\${OWN_LIST}"
+            ${endIf}
           ${endIf}
           ${if} $R1 != ""
             ${if} $keepSweep == "1"
@@ -514,7 +520,10 @@
             ${else}
               Delete "$R9\${OWN_LIST}" ; The short one for its uninstaller.
             ${endIf}
-            Delete "$R0\${EARLIER_MARK}"
+            ${if} $keepSweep == "1"
+            ${orIf} ${FileExists} "$R9\${APP_EXECUTABLE_FILENAME}"
+              Delete "$R0\${EARLIER_MARK}" ; Otherwise the older version is broken, and the next installer has to know.
+            ${endIf}
           ${endIf}
           Push $R0
           Push $R9
@@ -559,15 +568,22 @@
       ClearErrors
     FunctionEnd
 
-    ; The older uninstaller failed with the code $R0. The older version stays as complete as that left it.
-    Function giveUp
-      Push $R0
+    ; Ends the installer. What it moved goes back first, and an update starts the older version again.
+    Function leave
       StrCpy $keepSweep ""
       Call putAllBack
-      Pop $R0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+      ${if} ${isForceRun}
+      ${andIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        ${StdUtils.ExecShellAsUser} $R0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "open" ""
+      ${endIf}
       SetErrorLevel 2
       Quit
+    FunctionEnd
+
+    ; The older uninstaller failed with the code $R0. The older version stays as complete as that left it.
+    Function giveUp
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+      Call leave
     FunctionEnd
 
     ; Runs before the section that replaces the older version.

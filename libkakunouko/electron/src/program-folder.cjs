@@ -20,7 +20,7 @@ const keepsFiles = program => fs.existsSync(path.join(path.dirname(program), 're
 
 /** Whether `version`, in the place of this one, would bring an uninstaller that empties the folder. */
 function empties(program, version) {
-  const until = /^# until (\d+)\.(\d+)\.(\d+)$/.exec(listIn(path.dirname(program), 'earlier-files.txt')[0] ?? '')?.slice(1);
+  const until = /^# from \S+ until (\d+)\.(\d+)\.(\d+)$/.exec(listIn(path.dirname(program), 'earlier-files.txt')[0] ?? '')?.slice(1);
   const wanted = until && /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')?.slice(1);
   if (!wanted) return false;
   const at = wanted.findIndex((part, i) => part !== until[i]);

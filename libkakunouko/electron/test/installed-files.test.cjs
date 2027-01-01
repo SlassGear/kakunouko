@@ -13,7 +13,7 @@ test('the list names every file, then the folders from the inside out', async t 
   write('app/Tool.exe');
   write('app/resources/studio/部件/a.txt');
   fs.mkdirSync(path.join(temp, 'installer'));
-  fs.writeFileSync(path.join(temp, 'installer/earlier-files.txt'), '# until 1.2.3\nTool.exe\nresources/presets/old.png\n');
+  fs.writeFileSync(path.join(temp, 'installer/earlier-files.txt'), '# from 1.0.0 until 1.2.3\nTool.exe\nresources/presets/old.png\n');
   const run = platform => list({ appOutDir: app, electronPlatformName: platform, packager: { projectDir: temp } });
   await run('linux');
   assert.equal(fs.existsSync(path.join(app, 'resources/installed-files.txt')), false);
@@ -22,7 +22,7 @@ test('the list names every file, then the folders from the inside out', async t 
   assert.deepEqual(fs.readFileSync(path.join(app, 'resources/installed-files.txt'), 'utf16le').split('\n').toSorted(byKind), ['Tool.exe', 'resources\\studio\\部件\\a.txt',
     'resources\\installed-files.txt', 'resources\\earlier-files.txt', 'resources\\app-update.yml', 'resources\\elevate.exe',
     'resources\\studio\\部件\\', 'resources\\studio\\', 'resources\\', '']);
-  assert.deepEqual(fs.readFileSync(path.join(app, 'resources/earlier-files.txt'), 'utf16le').split('\n'), ['# until 1.2.3', 'Tool.exe', 'resources\\presets\\old.png',
+  assert.deepEqual(fs.readFileSync(path.join(app, 'resources/earlier-files.txt'), 'utf16le').split('\n'), ['# from 1.0.0 until 1.2.3', 'Tool.exe', 'resources\\presets\\old.png',
     'resources\\installed-files.txt', 'resources\\earlier-files.txt', 'resources\\app-update.yml', 'resources\\elevate.exe', 'resources\\presets\\', 'resources\\', '']);
   // Another version without a list must not come back while somebody keeps things in the folder.
   const program = path.join(app, 'Tool.exe'), names = version => foreignIn(program, { version }).map(file => path.relative(app, file)).sort();
@@ -35,7 +35,7 @@ test('the list names every file, then the folders from the inside out', async t 
   assert.deepEqual(names('0.9.0').length, 2);
   for (const safe of ['1.2.4', '1.10.0', '2.0.0', undefined]) assert.deepEqual(names(safe), []);
   for (const wrong of ['../other.txt', 'C:\\x', '\\x', 'a\\..\\b', 'a\\', 'songs/*']) {
-    fs.writeFileSync(path.join(temp, 'installer/earlier-files.txt'), `# until 1.2.3\n${wrong}\n`);
+    fs.writeFileSync(path.join(temp, 'installer/earlier-files.txt'), `# from 1.0.0 until 1.2.3\n${wrong}\n`);
     await assert.rejects(run('win32'), /cannot handle/, wrong);
   }
   fs.writeFileSync(path.join(temp, 'installer/earlier-files.txt'), 'a.txt\n');

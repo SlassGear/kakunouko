@@ -28,8 +28,8 @@ function wayOf(program, entries = []) {
 /** The files of the published versions of `app` that empty their folder, if `version` is one of them. */
 function shippedOf(app, version, folder = path.join(__dirname, '../shipped')) {
   const [head, ...files] = (fs.existsSync(path.join(folder, `${app}.txt`)) ? fs.readFileSync(path.join(folder, `${app}.txt`), 'utf8') : '').split(/\r?\n/).filter(Boolean);
-  const until = /^# until (.+)$/.exec(head ?? '')?.[1];
-  return until && version && reaches(until, version) ? files : undefined;
+  const [, from, until] = /^# from (\S+) until (\S+)$/.exec(head ?? '') ?? [];
+  return until && version && reaches(version, from) && reaches(until, version) ? files : undefined;
 }
 
 /** What belongs to the program: its folder, or only the file where nothing says that the folder is its own. */

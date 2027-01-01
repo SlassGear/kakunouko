@@ -25,7 +25,7 @@ write(at('app/main.go'), 'package main\n\nimport "time"\n\nfunc main() { time.Sl
 execFileSync('go', ['build', '-ldflags', '-s -w', '-o', at('app.exe'), '.'], { cwd: at('app'), stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' } });
 const PACKED = version => ['ffmpeg.dll', 'locales/en.pak', 'resources/app.asar', 'resources/studio/a.txt', 'resources/studio/sub/部件 b.txt', `resources/studio/only-${version}.txt`];
 
-write(at('project/installer/earlier-files.txt'), ['# until 1.0.0', ...PACKED('1.0.0'), EXE, ''].join('\n'));
+write(at('project/installer/earlier-files.txt'), ['# from 1.0.0 until 1.0.0', ...PACKED('1.0.0'), EXE, ''].join('\n'));
 write(at('fails/main.go'), 'package main\n\nimport "os"\n\nfunc main() { os.Exit(3) }\n');
 write(at('fails/go.mod'), 'module fails\n');
 execFileSync('go', ['build', '-o', at('fails.exe'), '.'], { cwd: at('fails'), stdio: 'inherit', env: { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' } });
@@ -163,6 +163,33 @@ await scenario('another folder for the new version', async (folder, into) => {
   assert.deepEqual(all(other), ['songs/我的 歌.mp3']);
 });
 
+await scenario('something in the way after the older version was moved', async (folder, into) => {
+  const other = `${folder} 2`, song = path.join(other, 'song.mp3');
+  for (const version of ['1.0.0', '2.0.0']) {
+    assert.equal(setup(version, into), 0);
+    addMine(folder);
+    write(path.join(other, EXE), readFileSync(at('app.exe')));
+    write(song, 'mine');
+    const program = spawn(path.join(other, EXE), [], { stdio: 'ignore' });
+    await new Promise(resolve => program.once('spawn', resolve));
+    assert.notEqual(setup('3.0.0', `/D=${other}`), 0);
+    holds(folder, version);
+    program.kill();
+    await new Promise(resolve => program.once('close', resolve));
+    assert.deepEqual(all(other), [EXE, 'song.mp3']);
+  }
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+});
+
+await scenario('another tool in the chosen folder', async (folder, into) => {
+  write(path.join(folder, 'Other.exe'), 'other');
+  write(path.join(folder, 'resources/installed-files.txt'), Buffer.from('Other.exe\n', 'utf16le'));
+  assert.equal(setup('3.0.0', into), 0);
+  assert.equal(readFileSync(path.join(folder, 'Other.exe'), 'utf8'), 'other');
+  await uninstall(folder, '/currentuser');
+});
+
 await scenario('an installer that was interrupted', async (folder, into) => {
   assert.equal(setup('1.0.0', into), 0);
   addMine(folder);
@@ -214,6 +241,8 @@ await scenario('an installer that was interrupted after the older version was un
   renameSync(folder, beside(folder));
   write(path.join(beside(folder), 'earlier-version.tmp'), '');
   execFileSync('reg', ['add', `HKCU\\Software\\${id} kept files`, '/v', realpathSync.native(path.dirname(folder)) + path.sep + path.basename(folder), '/d', '1', '/f']);
+  const away = 'Q:\\away\\Deck';
+  execFileSync('reg', ['add', `HKCU\\Software\\${id} kept files`, '/v', away, '/d', '1', '/f']);
   for (const key of [`HKCU\\Software\\${id}`, `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${id}`]) execFileSync('reg', ['delete', key, '/f']);
   const usual = path.join(process.env.LOCALAPPDATA, 'Programs', NAME);
   assert.equal(setup('3.0.0'), 0); // Nobody tells it where the older one was.
@@ -221,7 +250,9 @@ await scenario('an installer that was interrupted after the older version was un
   kept(folder);
   assert.deepEqual(all(folder), [...MINE].sort());
   assert.ok(!existsSync(beside(folder)));
-  assert.notEqual(spawnSync('reg', ['query', `HKCU\\Software\\${id} kept files`]).status, 0);
+  const noted = spawnSync('reg', ['query', `HKCU\\Software\\${id} kept files`], { encoding: 'utf8' }).stdout;
+  assert.ok(noted.includes(away) && !noted.includes(NAME), noted); // That disk may come back.
+  execFileSync('reg', ['delete', `HKCU\\Software\\${id} kept files`, '/f']);
   await uninstall(usual, '/currentuser');
 });
 
