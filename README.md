@@ -87,7 +87,7 @@ electron-builder 默认的 Windows 安装包在更新和卸载时清空整个安
 "nsis": { "include": "node_modules/@slassgear/libkakunouko-electron/nsis/keep-files.nsh", "oneClick": false, "perMachine": false }
 ```
 
-- 安装包里会有一份文件清单 `resources/installed-files.txt`，更新和卸载只删清单里的文件；有文件被占用时，什么也不删就停下。
+- 安装包里会有一份文件清单 `resources/installed-files.txt`，更新和卸载只删清单里的文件。程序开着或有文件被占用时，什么也不改就停下；只有应用内更新才会结束工具自己退出后残留的进程。
 - 已经装着的旧版没有清单，它的卸载程序仍会清空文件夹。所以新安装包先把整个文件夹改名为 `<文件夹> (kept files) 1`，装好后把清单以外的内容放回原处；中途断电的，下次安装时放回。同名文件不覆盖，留在改名后的文件夹里。
 - 只有旧版才有的文件写进工具的 `installer/earlier-files.txt`（每行一个路径），否则会当作用户的文件留下。
 - 工具已有自己的 `include` 时，在里面 `!include` 这一份；`customHeader`、`customInit`、`customUnInit`、`customInstall` 和 `customRemoveFiles` 已被它使用。

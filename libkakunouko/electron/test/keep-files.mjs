@@ -1,6 +1,5 @@
 // Real installers of a tiny program: whatever the user keeps in its folder survives updates and uninstalling, also when the
 // installed version would delete it. Installs into the current user's account on Windows, so it is for CI.
-// Elsewhere it needs `WINE`, a wine program, and an empty WINEPREFIX.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -8,14 +7,13 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-const require = createRequire(import.meta.url), electron = path.dirname(import.meta.dirname), windows = process.platform === 'win32';
+const require = createRequire(import.meta.url), electron = path.dirname(import.meta.dirname);
 const temp = mkdtempSync(path.join(process.env.TEST_TEMP ?? process.env.RUNNER_TEMP ?? os.tmpdir(), 'keep-')), at = (...parts) => path.join(temp, ...parts);
-const wine = process.env.WINE, NAME = 'Keep Test', EXE = `${NAME}.exe`, UNINSTALL = `Uninstall ${EXE}`;
-if (!windows && !wine) throw new Error('This test needs Windows or wine');
-const real = file => (windows ? file : `Z:${file.replaceAll('/', '\\')}`);
+const NAME = 'Keep Test', EXE = `${NAME}.exe`, UNINSTALL = `Uninstall ${EXE}`;
+if (process.platform !== 'win32' && !process.env.COMPILE_ONLY) throw new Error('This test needs Windows');
 /** NSIS takes the rest of the line after /D= as it is. Returns the exit code. */
 function run(file, args) {
-  const answer = windows ? spawnSync(file, args, { windowsVerbatimArguments: true, stdio: 'inherit', timeout: 120_000 }) : spawnSync(wine, [file, ...args], { stdio: 'inherit', timeout: 120_000 });
+  const answer = spawnSync(file, args, { windowsVerbatimArguments: true, stdio: 'inherit', timeout: 120_000 });
   if (answer.error) throw answer.error;
   return answer.status;
 }
@@ -56,8 +54,7 @@ function holds(folder, version, mine = MINE) {
   if (mine.length) kept(folder, mine);
   assert.deepEqual(readdirSync(path.dirname(folder)).filter(name => name.includes('(kept files)')), []);
 }
-const reg = (...args) => spawnSync(windows ? 'reg' : wine, [...(windows ? [] : ['reg']), ...args], { encoding: 'utf8' });
-const entries = () => ['HKCU', 'HKLM'].filter(root => reg('query', `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, '/s', '/f', NAME, '/d', '/reg:64').stdout.includes(UNINSTALL));
+const entries = () => ['HKCU', 'HKLM'].filter(root => spawnSync('reg', ['query', `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, '/s', '/f', NAME, '/d', '/reg:64'], { encoding: 'utf8' }).stdout.includes(UNINSTALL));
 /** Like Windows does it. The uninstaller goes on in a copy of itself. */
 async function uninstall(folder, ...args) {
   run(path.join(folder, UNINSTALL), [...args, '/S']);
@@ -66,10 +63,10 @@ async function uninstall(folder, ...args) {
 const say = text => console.log(`ok  ${text}`);
 const only = process.argv.slice(2);
 async function scenario(name, act) {
-  if (only.length && !only.some(part => name.includes(part))) return;
+  if (process.env.COMPILE_ONLY || only.length && !only.some(part => name.includes(part))) return;
   const folder = at(name.replaceAll(/\W+/g, '-'), '我的 Keep Test');
   mkdirSync(path.dirname(folder), { recursive: true });
-  await act(folder, `/D=${real(folder)}`);
+  await act(folder, `/D=${folder}`);
   say(name);
 }
 
@@ -92,42 +89,45 @@ await scenario('from the old uninstaller to the new one, back and out', async (f
   holds(folder, '1.0.0');
   assert.equal(setup('3.0.0'), 0);
   holds(folder, '3.0.0');
-  assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', '--delete-app-data', `_?=${real(folder)}`]), 0);
+  assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', '--delete-app-data', `_?=${folder}`]), 0);
   holds(folder, '3.0.0');
   await uninstall(folder, '/currentuser');
   kept(folder);
   assert.deepEqual(all(folder), [...MINE].sort());
 });
 
-await scenario('a file in use stops it before anything changes', async (folder, into) => {
-  for (const version of ['1.0.0', '2.0.0']) {
-    assert.equal(setup(version, into), 0);
-    addMine(folder);
-    const program = spawn(windows ? path.join(folder, EXE) : wine, windows ? [] : [path.join(folder, EXE)], { stdio: 'ignore' });
-    await new Promise(resolve => setTimeout(resolve, 3000));
-    if (version === '2.0.0') { // Uninstalling ends a program that runs, so something else has to hold a file.
-      program.kill();
-      if (!windows) { run('taskkill', ['/F', '/IM', EXE]); }
-      const holder = windows && spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${path.join(folder, 'resources/app.asar')}', 'Open', 'Read', 'None'); Write-Output held; Start-Sleep 600`], { stdio: ['ignore', 'pipe', 'inherit'] });
-      if (holder) {
-        await new Promise(resolve => holder.stdout.once('data', resolve));
-        assert.notEqual(setup('3.0.0'), 0);
-        assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', `_?=${folder}`]), 0);
-        holder.kill();
-        await new Promise(resolve => holder.once('close', resolve));
-        holds(folder, version);
-      }
-    } else {
-      assert.notEqual(setup('3.0.0'), 0);
-      if (windows) program.kill(); else run('taskkill', ['/F', '/IM', EXE]);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      holds(folder, version);
-    }
-    assert.equal(setup('3.0.0'), 0);
-    holds(folder, '3.0.0');
-    await uninstall(folder, '/currentuser');
-    kept(folder);
-  }
+for (const version of ['1.0.0', '2.0.0']) await scenario(`a program or file in use stops ${version} from being replaced`, async (folder, into) => {
+  assert.equal(setup(version, into), 0);
+  addMine(folder);
+  const program = spawn(path.join(folder, EXE), [], { stdio: 'ignore' });
+  await new Promise(resolve => program.once('spawn', resolve));
+  assert.notEqual(setup('3.0.0'), 0);
+  assert.equal(program.exitCode ?? program.signalCode, null, 'nobody ends it');
+  program.kill();
+  await new Promise(resolve => program.once('close', resolve));
+  holds(folder, version);
+  const holder = spawn('powershell', ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'None'); Write-Output held; Start-Sleep 600"],
+    { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, HELD: path.join(folder, 'resources/app.asar') } });
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  assert.notEqual(setup('3.0.0', '--updated'), 0);
+  if (version !== '1.0.0') assert.notEqual(run(path.join(folder, UNINSTALL), ['/currentuser', '/S', `_?=${folder}`]), 0);
+  holder.kill();
+  await new Promise(resolve => holder.once('close', resolve));
+  holds(folder, version);
+  assert.equal(setup('3.0.0'), 0);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/currentuser');
+  kept(folder);
+});
+
+await scenario('what an update left running is ended', async (folder, into) => {
+  assert.equal(setup('1.0.0', into), 0);
+  addMine(folder);
+  const program = spawn(path.join(folder, EXE), [], { stdio: 'ignore' });
+  await new Promise(resolve => program.once('spawn', resolve));
+  assert.equal(setup('3.0.0', '--updated'), 0);
+  holds(folder, '3.0.0');
+  await uninstall(folder, '/currentuser');
 });
 
 await scenario('another folder for the new version', async (folder, into) => {
@@ -135,7 +135,7 @@ await scenario('another folder for the new version', async (folder, into) => {
   addMine(folder);
   const other = `${folder} 2`;
   write(path.join(other, 'songs/我的 歌.mp3'), 'another song');
-  assert.equal(setup('3.0.0', `/D=${real(other)}`), 0);
+  assert.equal(setup('3.0.0', `/D=${other}`), 0);
   assert.deepEqual(all(folder), [...MINE].sort());
   kept(folder);
   assert.equal(readFileSync(path.join(other, 'songs/我的 歌.mp3'), 'utf8'), 'another song');

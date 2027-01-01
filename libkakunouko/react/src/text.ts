@@ -15,7 +15,7 @@ const table = {
   resume: ['继续下载', 'Continue'],
   verify: ['校验', 'Check'],
   repair: ['检查并修复', 'Check and repair'],
-  replace: ['用下载的文件替换', 'Replace it with a download'],
+  replace: ['下载新文件，旧文件改名保留', 'Download a new one and keep this under another name'],
   details: ['查看 {count} 项', 'Show {count} items'],
   forgetFile: ['不再使用指定的文件', 'Forget the file I chose'],
   readOnly: ['只读取这里的模型', 'Only read the models there'],

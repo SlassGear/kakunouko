@@ -91,8 +91,27 @@
   !insertmacro refuseToDeleteAppData
 !macroend
 
+; The section below looks for running programs before anything is moved. electron-builder would ask later, when
+; nobody may cancel any more.
+!macro customCheckAppRunning
+  !ifdef BUILD_UNINSTALLER
+    !insertmacro IS_POWERSHELL_AVAILABLE
+    !insertmacro _CHECK_APP_RUNNING
+  !endif
+!macroend
+!ifdef BUILD_UNINSTALLER
+  !include "getProcessInfo.nsh" ; electron-builder leaves it out because of that macro.
+  Var pid
+!endif
+
 !macro customInstall
   Call putBackAll
+!macroend
+
+; ACTION gets the processes of the programs in two folders as $p.
+!macro keepFilesProcesses ACTION OUT
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -C "$$p = @(Get-CimInstance Win32_Process | ? { $$q = $$_.Path; $$q -and $$q -ne $$env:KEEP_SELF -and ($$q.StartsWith($$env:KEEP_A, 'OrdinalIgnoreCase') -or $$q.StartsWith($$env:KEEP_B, 'OrdinalIgnoreCase')) }); ${ACTION}"`
+  Pop ${OUT}
 !macroend
 
 !macro setAsideOf ROOT OUT
@@ -104,11 +123,16 @@
       ${GetParent} $R0 $R0
     ${endIf}
   ${endIf}
+  ${if} $R0 != ""
+    Call waitUntilClosed
+  ${endIf}
   ReadRegStr $R1 ${ROOT} "${INSTALL_REGISTRY_KEY}" ${KEEPS_FILES}
   ${if} $R1 == ""
   ${orIfNot} ${FileExists} "$R0\${OWN_LIST}"
     Call setAside
     StrCpy ${OUT} $R0
+  ${else}
+    Call waitUntilFree
   ${endIf}
 !macroend
 
@@ -182,6 +206,78 @@
           StrCpy $R0 $R2 "" 4
         ${endIf}
       ${endIf}
+    FunctionEnd
+
+    ; $R0: a folder. Goes on once no program in it runs. Only an update, for which the tool has closed itself, ends
+    ; what that left behind.
+    Function waitUntilClosed
+      ${ifNot} ${FileExists} "$R0\*.*"
+        Return
+      ${endIf}
+      Push $R0
+      ; Not in the command line, where a quote in the name would end the text.
+      System::Call 'kernel32::SetEnvironmentVariableW(w "KEEP_SELF", w "$EXEPATH")'
+      System::Call 'kernel32::SetEnvironmentVariableW(w "KEEP_A", w "$R0\")'
+      Call realFolder
+      System::Call 'kernel32::SetEnvironmentVariableW(w "KEEP_B", w "$R0\")'
+      again:
+      StrCpy $R3 0
+      ${do}
+        !insertmacro keepFilesProcesses "if ($$p.Count) { exit 3 } else { exit 0 }" $R1
+        ; Also without PowerShell: nobody can write to a program that runs.
+        ${if} $R1 != 3
+        ${andIf} ${FileExists} "$R0\${APP_EXECUTABLE_FILENAME}"
+          SetFileAttributes "$R0\${APP_EXECUTABLE_FILENAME}" NORMAL
+          ClearErrors
+          FileOpen $R2 "$R0\${APP_EXECUTABLE_FILENAME}" a
+          ${if} ${Errors}
+            StrCpy $R1 3
+          ${else}
+            FileClose $R2
+          ${endIf}
+        ${endIf}
+        ${if} $R1 != 3
+          ${break}
+        ${endIf}
+        IntOp $R3 $R3 + 1
+        ${if} $R3 == 10
+        ${andIf} ${isUpdated}
+          !insertmacro keepFilesProcesses "$$p | % { Stop-Process -Id $$_.ProcessId -Force }" $R1
+        ${elseIf} $R3 > 15
+          !insertmacro keepFilesSay "${PRODUCT_NAME} 正在运行。请保存并关闭它，再重试。目前什么也没有改动。" "${PRODUCT_NAME} is running. Save your work and close it, then try again. Nothing was changed." $R4
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION $R4 /SD IDCANCEL IDRETRY again
+          SetErrorLevel 2
+          Quit
+        ${endIf}
+        Sleep 500
+      ${loop}
+      Pop $R0
+      ClearErrors
+    FunctionEnd
+
+    ; $R0: the folder of a version with a list. Its uninstaller looks too, but what the installer says then is an
+    ; error that waits for somebody, also in a silent update.
+    Function waitUntilFree
+      InitPluginsDir
+      StrCpy $R1 "$PLUGINSDIR\older-files.txt"
+      CopyFiles /SILENT "$R0\${OWN_LIST}" $R1
+      StrCpy $R2 "check"
+      again:
+      StrCpy $R7 0
+      ${do}
+        Call eachOwnFile
+        ${if} $R3 == ""
+          ${break}
+        ${endIf}
+        IntOp $R7 $R7 + 1
+        ${if} $R7 > 10
+          !insertmacro keepFilesSay "$R0 里有文件正在使用。请关闭 ${PRODUCT_NAME} 和打开这个文件夹的程序，再重试。目前什么也没有改动。" "Files in $R0 are in use. Close ${PRODUCT_NAME} and whatever has this folder open, then try again. Nothing was changed." $R4
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION $R4 /SD IDCANCEL IDRETRY again
+          SetErrorLevel 2
+          Quit
+        ${endIf}
+        Sleep 500
+      ${loop}
     FunctionEnd
 
     ; $R0: the folder of an older version, which becomes its real path, or "" when there is none.
