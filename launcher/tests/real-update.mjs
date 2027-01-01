@@ -14,7 +14,7 @@ import { _electron as electron, expect } from '@playwright/test';
 
 const OWN = 'kakunouko-launcher', OLD = '0.0.1';
 const TAPE_DECK = ['v0.4.0-preview.1', 'Tape-Deck-0.4.0-preview.1-']; // The first one that a launcher can manage.
-const PREVIOUS = ['launcher-v0.1.1', 'Kakunouko-Launcher-0.1.1-']; // What users have when the next one goes online.
+const PREVIOUS = ['launcher-v0.1.2', 'Kakunouko-Launcher-0.1.2-']; // What users have when the next one goes online.
 /** Built like the versions from before keep-files.nsh: an update or uninstalling empties the whole folder. */
 const EMPTIES = { afterPack: null, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true } };
 const live = process.argv.includes('--live'), windows = process.platform === 'win32';
@@ -324,7 +324,10 @@ try {
       await new Promise(resolve => setTimeout(resolve, 5000));
       execFileSync('taskkill', ['/F', '/T', '/IM', 'Rift Frame.exe'], { stdio: 'ignore' });
     }
-    await uninstallFrom(again.page, 'Rift Frame', 'rift-frame', rift);
+    const mine = ['resources\\studio\\models', 'resources\\studio\\models\\m.safetensors', 'songs', 'songs\\a.mp3'];
+    if (windows) for (const file of [mine[1], mine[3]]) { mkdirSync(path.dirname(path.join(path.dirname(rift), file)), { recursive: true }); writeFileSync(path.join(path.dirname(rift), file), file); }
+    await uninstallFrom(again.page, 'Rift Frame', 'rift-frame', rift, windows ? ['resources', 'resources\\studio', ...mine] : undefined);
+    if (windows) for (const file of [mine[1], mine[3]]) expect(readFileSync(path.join(path.dirname(rift), file), 'utf8')).toBe(file);
   }
   say('done');
 } finally {
