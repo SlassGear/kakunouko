@@ -357,8 +357,8 @@
       ${if} $R9 == ""
         Return
       ${endIf}
-      StrCpy $R8 1
-      ${doWhile} $R8 < 100
+      StrCpy $R8 99 ; The latest first: of two files with one name the one that was seen last takes the place.
+      ${doWhile} $R8 > 0
         StrCpy $R0 "$R9${KEPT} $R8"
         ${if} ${FileExists} "$R0\*.*"
           StrCpy $R1 "$INSTDIR\${OWN_LIST}"
@@ -370,7 +370,7 @@
           Push $R9
           Call moveInto
         ${endIf}
-        IntOp $R8 $R8 + 1
+        IntOp $R8 $R8 - 1
       ${loop}
     FunctionEnd
 
