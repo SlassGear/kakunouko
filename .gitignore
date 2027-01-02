@@ -10,3 +10,4 @@ __pycache__/
 /launcher/release/
 /launcher/test-results/
 /launcher/test-screenshots/
+/.dev-home/
